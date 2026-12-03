@@ -78,24 +78,33 @@ def send_discord_alert(message):
         webhook_url = st.secrets.get("DISCORD_WEBHOOK_URL", "")
 
         if not webhook_url:
+            st.error("DISCORD_WEBHOOK_URL is missing from Secrets.")
             return False
 
-        payload = json.dumps(
-            {"content": message}
-        ).encode("utf-8")
+        payload = json.dumps({"content": message}).encode("utf-8")
 
         request = urllib.request.Request(
-            webhook_url,
+            webhook_url + "?wait=true",
             data=payload,
-            headers={"Content-Type": "application/json"},
+            headers={
+                "Content-Type": "application/json",
+                "User-Agent": "SnowmanSharkFinder/1.0"
+            },
             method="POST",
         )
 
-        with urllib.request.urlopen(request, timeout=10) as response:
-            return 200 <= response.status < 300
+        with urllib.request.urlopen(request, timeout=15) as response:
+            st.success(f"Discord accepted message: HTTP {response.status}")
+            return True
+
+    except urllib.error.HTTPError as e:
+        error_body = e.read().decode("utf-8", errors="replace")
+        st.error(f"Discord HTTP Error: {e.code}")
+        st.code(error_body[:1000])
+        return False
 
     except Exception as e:
-        st.error("Discord error: " + str(e))
+        st.error(f"Connection error: {str(e)}")
         return False
 
 
