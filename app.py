@@ -15,32 +15,46 @@ from streamlit_autorefresh import st_autorefresh
 
 
 # ============================================================
-# PAGE SETTINGS
+# DISCORD ALERT TESTS
 # ============================================================
 
-st.set_page_config(
-    page_title="Snowman Shark Finder Screener",
-    page_icon="⛄",
-    layout="wide",
-)
+with st.expander("📲 Discord Alert Tests"):
 
-st_autorefresh(interval=300000, key="auto_refresh")
+    st.write(
+        "Send sample bullish and bearish alerts to your Discord channel."
+    )
 
-try:
-    st.image("IMG_0166.jpeg", use_container_width=True)
-except Exception:
-    pass
+    test_col_bull, test_col_bear = st.columns(2)
 
-st.title("⛄🦈 Snowman Shark Finder Screener")
+    with test_col_bull:
 
-st.caption(
-    "1HR = Entry Timing | 2HR + Daily Agreement = Swing Direction"
-)
+        if st.button("🟢 Test Bullish Breakout Alert"):
 
-st.markdown(
-    "**Signal colors:** 🟢 Bullish Breakout | 🔵 Bullish Trend | "
-    "🟠 Bearish Trend | 🔴 Bearish Breakdown | ⚪ No Signal"
-)
+            bullish_test_message = (
+                "⛄🦈 SNOWMAN SHARK FINDER\n\n"
+                "🟢 BULLISH BREAKOUT — TEST ALERT\n"
+                "Ticker: TEST\n"
+                "Signal: Bullish breakout\n"
+                "Status: Discord delivery successful."
+            )
+
+            if send_discord_alert(bullish_test_message):
+                st.success("Bullish test delivered!")
+
+    with test_col_bear:
+
+        if st.button("🔴 Test Bearish Breakdown Alert"):
+
+            bearish_test_message = (
+                "⛄🦈 SNOWMAN SHARK FINDER\n\n"
+                "🔴 BEARISH BREAKDOWN — TEST ALERT\n"
+                "Ticker: TEST\n"
+                "Signal: Bearish breakdown\n"
+                "Status: Discord delivery successful."
+            )
+
+            if send_discord_alert(bearish_test_message):
+                st.success("Bearish test delivered!")
 
 
 # ============================================================
