@@ -181,37 +181,59 @@ if st.session_state.get("owner_authenticated", False):
         if kind == "bullish":
 
             return (
-                "⛄🦈 SNOWMAN SHARK FINDER\n\n"
-                "🟢 SNOWMAN BREAKOUT — TEST ALERT\n"
-                "Ticker: TEST\n"
-                "Signal: BULLISH BREAKOUT\n"
-                "Entry: Example entry\n"
-                "Stop: Example stop\n"
-                "Target 1: Example target\n"
-                "Target 2: Example target\n"
-                "Status: Test message only — not a live trade."
+                "⛄🦈 **SNOWMAN SHARK FINDER** 🦈⛄\n"
+                "━━━━━━━━━━━━━━━━━━━━\n"
+                "🟢🚀 **SNOWMAN BREAKOUT ALERT** 🚀🟢\n"
+                "━━━━━━━━━━━━━━━━━━━━\n"
+                "📌 **TICKER:** TEST\n"
+                "📈 **SIGNAL:** BULLISH BREAKOUT\n"
+                "💰 **PRICE:** $XXX.XX\n\n"
+                "🎯 **ENTRY:** $XXX.XX\n"
+                "🛑 **STOP LOSS:** $XXX.XX\n"
+                "🥇 **TARGET 1:** $XXX.XX\n"
+                "🥈 **TARGET 2:** $XXX.XX\n\n"
+                "⏱️ **1HR:** BULLISH\n"
+                "📊 **2HR:** BULLISH\n"
+                "📅 **DAILY:** BULLISH\n"
+                "━━━━━━━━━━━━━━━━━━━━\n"
+                "🐂 **MOMENTUM IS BUILDING!**\n"
+                "🧪 TEST TEMPLATE — replace example values before use."
             )
 
         if kind == "bearish":
 
             return (
-                "⛄🦈 SNOWMAN SHARK FINDER\n\n"
-                "🔴 SHARK ATTACK — TEST ALERT\n"
-                "Ticker: TEST\n"
-                "Signal: BEARISH BREAKDOWN\n"
-                "Entry: Example entry\n"
-                "Stop: Example stop\n"
-                "Target 1: Example target\n"
-                "Target 2: Example target\n"
-                "Status: Test message only — not a live trade."
+                "⛄🦈 **SNOWMAN SHARK FINDER** 🦈⛄\n"
+                "━━━━━━━━━━━━━━━━━━━━\n"
+                "🔴🐋 **SHARK ATTACK — BREAKDOWN ALERT** 🐋🔴\n"
+                "━━━━━━━━━━━━━━━━━━━━\n"
+                "📌 **TICKER:** TEST\n"
+                "📉 **SIGNAL:** BEARISH BREAKDOWN\n"
+                "💰 **PRICE:** $XXX.XX\n\n"
+                "🎯 **ENTRY:** $XXX.XX\n"
+                "🛑 **STOP LOSS:** $XXX.XX\n"
+                "🥇 **TARGET 1:** $XXX.XX\n"
+                "🥈 **TARGET 2:** $XXX.XX\n\n"
+                "⏱️ **1HR:** BEARISH\n"
+                "📊 **2HR:** BEARISH\n"
+                "📅 **DAILY:** BEARISH\n"
+                "━━━━━━━━━━━━━━━━━━━━\n"
+                "🐻 **SELLING PRESSURE DETECTED!**\n"
+                "🧪 TEST TEMPLATE — replace example values before use."
             )
 
         return (
-            "⛄🦈 SNOWMAN SHARK FINDER\n\n"
-            "🟡 WATCH ALERT — TEST ALERT\n"
-            "Ticker: TEST\n"
-            "Signal: DEVELOPING SETUP\n"
-            "Status: Watch only — confirmation is still needed."
+            "⛄🦈 **SNOWMAN SHARK FINDER** 🦈⛄\n"
+            "━━━━━━━━━━━━━━━━━━━━\n"
+            "🟡👀 **SETUP DEVELOPING — WATCH ALERT** 👀🟡\n"
+            "━━━━━━━━━━━━━━━━━━━━\n"
+            "📌 **TICKER:** TEST\n"
+            "💰 **PRICE:** $XXX.XX\n\n"
+            "⚠️ **SETUP IS DEVELOPING**\n"
+            "⏳ WAITING FOR CONFIRMATION\n"
+            "━━━━━━━━━━━━━━━━━━━━\n"
+            "🔔 **KEEP THIS TICKER ON WATCH!**\n"
+            "🧪 TEST TEMPLATE — watch only; confirmation required."
         )
 
     test_cols = st.columns(3)
@@ -897,24 +919,36 @@ if results:
                 ].iloc[0]
 
                 if "BULLISH" in signal:
-                    alert_title = "🟢 SNOWMAN BREAKOUT"
-                else:
-                    alert_title = "🔴 SHARK ATTACK"
 
-                alert_message = (
-                    "⛄🦈 SNOWMAN SHARK FINDER\n\n"
-                    + alert_title
-                    + "\nTicker: " + str(ticker)
-                    + "\nSignal: " + str(signal)
-                    + "\nPrice: $" + str(alert_row["Price"])
-                    + "\nEntry: $" + str(alert_row["Entry Reference"])
-                    + "\nTrigger: $" + str(alert_row["Entry Trigger"])
-                    + "\nStop: $" + str(alert_row["Stop Loss (1 ATR)"])
-                    + "\nTarget 1: $" + str(alert_row["Target 1 (1 ATR)"])
-                    + "\nTarget 2: $" + str(alert_row["Target 2 (2 ATR)"])
-                    + "\n2HR: " + str(alert_row["2HR Trend"])
-                    + "\nDaily: " + str(alert_row["Daily Trend"])
-                    + "\nSwing: " + str(alert_row["🎯 SWING SIGNAL"])
+                    alert_message = (
+                        "⛄🦈 **SNOWMAN SHARK FINDER** 🦈⛄\n"
+                        "━━━━━━━━━━━━━━━━━━━━\n"
+                        "🟢🚀 **SNOWMAN BREAKOUT ALERT** 🚀🟢\n"
+                    )
+
+                else:
+
+                    alert_message = (
+                        "⛄🦈 **SNOWMAN SHARK FINDER** 🦈⛄\n"
+                        "━━━━━━━━━━━━━━━━━━━━\n"
+                        "🔴🐋 **SHARK ATTACK — BREAKDOWN ALERT** 🐋🔴\n"
+                    )
+
+                alert_message += (
+                    "━━━━━━━━━━━━━━━━━━━━\n"
+                    + "📌 **TICKER:** " + str(ticker)
+                    + "\n📈 **SIGNAL:** " + str(signal)
+                    + "\n💰 **PRICE:** $" + str(alert_row["Price"])
+                    + "\n\n🎯 **ENTRY:** $" + str(alert_row["Entry Reference"])
+                    + "\n🔔 **TRIGGER:** $" + str(alert_row["Entry Trigger"])
+                    + "\n🛑 **STOP LOSS:** $" + str(alert_row["Stop Loss (1 ATR)"])
+                    + "\n🥇 **TARGET 1:** $" + str(alert_row["Target 1 (1 ATR)"])
+                    + "\n🥈 **TARGET 2:** $" + str(alert_row["Target 2 (2 ATR)"])
+                    + "\n\n⏱️ **1HR:** " + str(signal)
+                    + "\n📊 **2HR:** " + str(alert_row["2HR Trend"])
+                    + "\n📅 **DAILY:** " + str(alert_row["Daily Trend"])
+                    + "\n🎯 **SWING:** " + str(alert_row["🎯 SWING SIGNAL"])
+                    + "\n━━━━━━━━━━━━━━━━━━━━"
                 )
 
                 send_discord_alert(alert_message)
