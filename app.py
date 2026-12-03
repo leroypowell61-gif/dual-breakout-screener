@@ -15,47 +15,82 @@ from streamlit_autorefresh import st_autorefresh
 
 
 # ============================================================
+# DISCORD ALERT FUNCTION
+# ============================================================
+
+def send_discord_alert(message):
+    try:
+        webhook_url = st.secrets.get("DISCORD_WEBHOOK_URL", "")
+
+        if not webhook_url:
+            st.error("DISCORD_WEBHOOK_URL is missing from Streamlit Secrets.")
+            return False
+
+        payload = json.dumps({
+            "content": message
+        }).encode("utf-8")
+
+        request = urllib.request.Request(
+            webhook_url + "?wait=true",
+            data=payload,
+            headers={
+                "Content-Type": "application/json",
+                "User-Agent": "SnowmanSharkFinder/1.0"
+            },
+            method="POST"
+        )
+
+        with urllib.request.urlopen(request, timeout=15) as response:
+            return response.status in (200, 204)
+
+    except urllib.error.HTTPError as e:
+        error_body = e.read().decode("utf-8", errors="replace")
+        st.error(f"Discord HTTP Error: {e.code}")
+        st.code(error_body[:1000])
+        return False
+
+    except Exception as e:
+        st.error(f"Discord connection error: {str(e)}")
+        return False
+
+
+# ============================================================
 # DISCORD ALERT TESTS
 # ============================================================
 
 with st.expander("📲 Discord Alert Tests"):
 
-    st.write(
-        "Send sample bullish and bearish alerts to your Discord channel."
-    )
+    st.write("Test both types of scanner alerts.")
 
     test_col_bull, test_col_bear = st.columns(2)
 
     with test_col_bull:
-
         if st.button("🟢 Test Bullish Breakout Alert"):
 
-            bullish_test_message = (
+            message = (
                 "⛄🦈 SNOWMAN SHARK FINDER\n\n"
                 "🟢 BULLISH BREAKOUT — TEST ALERT\n"
                 "Ticker: TEST\n"
                 "Signal: Bullish breakout\n"
-                "Status: Discord delivery successful."
+                "Status: Test successful."
             )
 
-            if send_discord_alert(bullish_test_message):
-                st.success("Bullish test delivered!")
+            if send_discord_alert(message):
+                st.success("Bullish alert sent to Discord!")
 
     with test_col_bear:
-
         if st.button("🔴 Test Bearish Breakdown Alert"):
 
-            bearish_test_message = (
+            message = (
                 "⛄🦈 SNOWMAN SHARK FINDER\n\n"
                 "🔴 BEARISH BREAKDOWN — TEST ALERT\n"
                 "Ticker: TEST\n"
                 "Signal: Bearish breakdown\n"
-                "Status: Discord delivery successful."
+                "Status: Test successful."
             )
 
-            if send_discord_alert(bearish_test_message):
-                st.success("Bearish test delivered!")
-
+            if send_discord_alert(message):
+                st.success("Bearish alert sent to Discord!")
 
 # ============================================================
 # ALERT FUNCTIONS
