@@ -15,6 +15,24 @@ from streamlit_autorefresh import st_autorefresh
 
 
 # ============================================================
+# PAGE SETTINGS
+# ============================================================
+
+st.set_page_config(
+    page_title="⛄🦈 Snowman Shark Finder Screener",
+    page_icon="⛄",
+    layout="wide"
+)
+
+st.title("⛄🦈 Snowman Shark Finder Screener")
+
+st_autorefresh(
+    interval=300000,
+    key="auto_refresh"
+)
+
+
+# ============================================================
 # DISCORD ALERT FUNCTION
 # ============================================================
 
@@ -55,45 +73,7 @@ def send_discord_alert(message):
 
 
 # ============================================================
-# DISCORD ALERT TESTS
-# ============================================================
-
-with st.expander("📲 Discord Alert Tests"):
-
-    st.write("Test both types of scanner alerts.")
-
-    test_col_bull, test_col_bear = st.columns(2)
-
-    with test_col_bull:
-        if st.button("🟢 Test Bullish Breakout Alert"):
-
-            message = (
-                "⛄🦈 SNOWMAN SHARK FINDER\n\n"
-                "🟢 BULLISH BREAKOUT — TEST ALERT\n"
-                "Ticker: TEST\n"
-                "Signal: Bullish breakout\n"
-                "Status: Test successful."
-            )
-
-            if send_discord_alert(message):
-                st.success("Bullish alert sent to Discord!")
-
-    with test_col_bear:
-        if st.button("🔴 Test Bearish Breakdown Alert"):
-
-            message = (
-                "⛄🦈 SNOWMAN SHARK FINDER\n\n"
-                "🔴 BEARISH BREAKDOWN — TEST ALERT\n"
-                "Ticker: TEST\n"
-                "Signal: Bearish breakdown\n"
-                "Status: Test successful."
-            )
-
-            if send_discord_alert(message):
-                st.success("Bearish alert sent to Discord!")
-
-# ============================================================
-# ALERT FUNCTIONS
+# EMAIL ALERT FUNCTION
 # ============================================================
 
 def send_email_alert(subject, body):
@@ -122,70 +102,144 @@ def send_email_alert(subject, body):
         return False
 
 
-def send_discord_alert(message):
-    try:
-        webhook_url = st.secrets.get("DISCORD_WEBHOOK_URL", "")
+# ============================================================
+# OWNER-ONLY CONTROLS
+# ONE PASSWORD PROTECTS:
+# 1. PRIVATE CLOSE-8 SCANNER
+# 2. DISCORD TEST BUTTONS
+# ============================================================
 
-        if not webhook_url:
-            st.error("DISCORD_WEBHOOK_URL is missing from Secrets.")
-            return False
+OWNER_PASSWORD = str(st.secrets.get("OWNER_PASSWORD", ""))
 
-        payload = json.dumps({"content": message}).encode("utf-8")
+if "owner_authenticated" not in st.session_state:
+    st.session_state["owner_authenticated"] = False
 
-        request = urllib.request.Request(
-            webhook_url + "?wait=true",
-            data=payload,
-            headers={
-                "Content-Type": "application/json",
-                "User-Agent": "SnowmanSharkFinder/1.0"
-            },
-            method="POST",
+with st.expander("🔐 Owner Controls", expanded=False):
+
+    if not OWNER_PASSWORD:
+
+        st.warning(
+            "Owner-only tools are disabled. Add OWNER_PASSWORD "
+            "to Streamlit Secrets to activate them."
         )
 
-        with urllib.request.urlopen(request, timeout=15) as response:
-            st.success(f"Discord accepted message: HTTP {response.status}")
-            return True
+    elif not st.session_state["owner_authenticated"]:
 
-    except urllib.error.HTTPError as e:
-        error_body = e.read().decode("utf-8", errors="replace")
-        st.error(f"Discord HTTP Error: {e.code}")
-        st.code(error_body[:1000])
-        return False
+        with st.form("owner_login_form"):
 
-    except Exception as e:
-        st.error(f"Connection error: {str(e)}")
-        return False
+            entered_owner_password = st.text_input(
+                "Owner password",
+                type="password"
+            )
+
+            owner_login_clicked = st.form_submit_button(
+                "Unlock Owner Controls"
+            )
+
+        if owner_login_clicked:
+
+            if hmac.compare_digest(
+                entered_owner_password,
+                OWNER_PASSWORD
+            ):
+
+                st.session_state["owner_authenticated"] = True
+                st.success("Owner controls unlocked.")
+                st.rerun()
+
+            else:
+
+                st.error("Incorrect password.")
+
+    else:
+
+        st.success("Owner controls are unlocked.")
+
+        if st.button(
+            "🔒 Lock Owner Controls",
+            key="lock_owner_controls"
+        ):
+
+            st.session_state["owner_authenticated"] = False
+            st.rerun()
 
 
 # ============================================================
-# DISCORD CONNECTION TEST
+# OWNER-ONLY DISCORD TEST TEMPLATES
 # ============================================================
 
-with st.expander("📲 Discord Connection Test"):
+if st.session_state.get("owner_authenticated", False):
 
-    st.write(
-        "Send a test message to your separate Discord scanner channel."
+    st.subheader("📲 Discord Alert Template Tests")
+
+    st.caption(
+        "These test buttons are visible only after owner login."
     )
 
-    if st.button("🚀 Send Test Discord Alert"):
+    def make_test_alert(kind):
 
-        test_message = (
+        if kind == "bullish":
+
+            return (
+                "⛄🦈 SNOWMAN SHARK FINDER\n\n"
+                "🟢 SNOWMAN BREAKOUT — TEST ALERT\n"
+                "Ticker: TEST\n"
+                "Signal: BULLISH BREAKOUT\n"
+                "Entry: Example entry\n"
+                "Stop: Example stop\n"
+                "Target 1: Example target\n"
+                "Target 2: Example target\n"
+                "Status: Test message only — not a live trade."
+            )
+
+        if kind == "bearish":
+
+            return (
+                "⛄🦈 SNOWMAN SHARK FINDER\n\n"
+                "🔴 SHARK ATTACK — TEST ALERT\n"
+                "Ticker: TEST\n"
+                "Signal: BEARISH BREAKDOWN\n"
+                "Entry: Example entry\n"
+                "Stop: Example stop\n"
+                "Target 1: Example target\n"
+                "Target 2: Example target\n"
+                "Status: Test message only — not a live trade."
+            )
+
+        return (
             "⛄🦈 SNOWMAN SHARK FINDER\n\n"
-            "✅ DISCORD CONNECTION SUCCESSFUL!\n\n"
-            "Your scanner is connected to Discord.\n"
-            "Scanner alerts will appear in this channel."
+            "🟡 WATCH ALERT — TEST ALERT\n"
+            "Ticker: TEST\n"
+            "Signal: DEVELOPING SETUP\n"
+            "Status: Watch only — confirmation is still needed."
         )
 
-        if send_discord_alert(test_message):
+    test_cols = st.columns(3)
 
-            st.success("Discord test delivered!")
+    test_buttons = [
+        ("🟢 Test Breakout Template", "bullish"),
+        ("🔴 Test Breakdown Template", "bearish"),
+        ("🟡 Test Watch Template", "watch"),
+    ]
 
-        else:
+    for col, (label, kind) in zip(test_cols, test_buttons):
 
-            st.error(
-                "Discord test failed. Check your DISCORD_WEBHOOK_URL "
-                "in Streamlit Secrets."
-            )
+        with col:
+
+            if st.button(
+                label,
+                key=f"discord_test_{kind}"
+            ):
+
+                if send_discord_alert(make_test_alert(kind)):
+                    st.success("Test alert sent to Discord.")
+
+
+else:
+
+    st.caption(
+        "Owner-only scanner and Discord test controls are locked."
+    )
 
 
 # ============================================================
@@ -222,10 +276,12 @@ stocks = list(
 col_scan, col_clear = st.columns(2)
 
 with col_scan:
+
     if st.button("🔄 Scan Now"):
         st.rerun()
 
 with col_clear:
+
     if st.button("Clear Cached Data"):
         st.cache_data.clear()
         st.rerun()
@@ -239,6 +295,7 @@ with col_clear:
 def get_data(ticker, interval, period):
 
     try:
+
         data = yf.download(
             ticker,
             period=period,
@@ -313,12 +370,14 @@ def trend_state(data, timeframe, exclude_last=False):
         ema9.iloc[-1] > ema21.iloc[-1]
         and last_close > ema21.iloc[-1]
     ):
+
         return "🟢 BULLISH CONTINUATION"
 
     if (
         ema9.iloc[-1] < ema21.iloc[-1]
         and last_close < ema21.iloc[-1]
     ):
+
         return "🔴 BEARISH CONTINUATION"
 
     return "🟡 MIXED / WAIT"
@@ -326,8 +385,6 @@ def trend_state(data, timeframe, exclude_last=False):
 
 # ============================================================
 # DAILY TREND
-# Uses actual completed daily candles.
-# 1HR AND 2HR CALCULATIONS ARE NOT CHANGED.
 # ============================================================
 
 def daily_trend_state(data):
@@ -338,6 +395,7 @@ def daily_trend_state(data):
     frame = data.copy()
 
     try:
+
         now_et = datetime.now(
             ZoneInfo("America/New_York")
         )
@@ -351,6 +409,7 @@ def daily_trend_state(data):
             and now_et.hour < 16
             and len(frame) > 25
         ):
+
             frame = frame.iloc[:-1]
 
     except Exception:
@@ -365,7 +424,11 @@ def daily_trend_state(data):
 
 def analyze_stock(ticker):
 
-    hourly = get_data(ticker, "1h", "3mo")
+    hourly = get_data(
+        ticker,
+        "1h",
+        "3mo"
+    )
 
     if hourly is None or len(hourly) < 25:
         return None
@@ -492,7 +555,7 @@ def analyze_stock(ticker):
         target2 = np.nan
 
     # --------------------------------------------------------
-    # 2HR CALCULATION - PRESERVED
+    # 2HR CALCULATION
     # --------------------------------------------------------
 
     two_hour = hourly.resample(
@@ -520,8 +583,7 @@ def analyze_stock(ticker):
     )
 
     # --------------------------------------------------------
-    # DAILY CALCULATION - UPDATED
-    # Uses actual daily Yahoo Finance candles.
+    # DAILY CALCULATION
     # --------------------------------------------------------
 
     daily = get_data(
@@ -580,7 +642,7 @@ def analyze_stock(ticker):
 
 
 # ============================================================
-# PRIVATE CLOSE-8 REVERSAL SCAN
+# PRIVATE CLOSE-8 REVERSAL ANALYSIS
 # ============================================================
 
 def analyze_close8_reversal(ticker):
@@ -596,8 +658,8 @@ def analyze_close8_reversal(ticker):
 
     frame = daily.copy()
 
-    # Remove today's incomplete daily candle.
     try:
+
         now_et = datetime.now(
             ZoneInfo("America/New_York")
         )
@@ -611,6 +673,7 @@ def analyze_close8_reversal(ticker):
             and now_et.hour < 16
             and len(frame) > 10
         ):
+
             frame = frame.iloc[:-1]
 
     except Exception:
@@ -627,8 +690,6 @@ def analyze_close8_reversal(ticker):
     high = float(last["High"])
     low = float(last["Low"])
 
-    # Close-8 means the whole-dollar portion ends in 8.
-    # Examples: 128.40, 238.75, 378.12.
     close8 = int(np.floor(close)) % 10 == 8
 
     if not close8:
@@ -803,7 +864,7 @@ if results:
     )
 
     # --------------------------------------------------------
-    # DISCORD ALERTS
+    # AUTOMATIC DISCORD BREAKOUT / BREAKDOWN ALERTS
     # --------------------------------------------------------
 
     current_signals = {
@@ -831,9 +892,32 @@ if results:
 
             if previous_signals.get(ticker) != signal:
 
-                send_discord_alert(
-                    f"⛄🦈 Screener Alert: {ticker} — {signal}"
+                alert_row = df.loc[
+                    df["Ticker"] == ticker
+                ].iloc[0]
+
+                if "BULLISH" in signal:
+                    alert_title = "🟢 SNOWMAN BREAKOUT"
+                else:
+                    alert_title = "🔴 SHARK ATTACK"
+
+                alert_message = (
+                    "⛄🦈 SNOWMAN SHARK FINDER\n\n"
+                    + alert_title
+                    + "\nTicker: " + str(ticker)
+                    + "\nSignal: " + str(signal)
+                    + "\nPrice: $" + str(alert_row["Price"])
+                    + "\nEntry: $" + str(alert_row["Entry Reference"])
+                    + "\nTrigger: $" + str(alert_row["Entry Trigger"])
+                    + "\nStop: $" + str(alert_row["Stop Loss (1 ATR)"])
+                    + "\nTarget 1: $" + str(alert_row["Target 1 (1 ATR)"])
+                    + "\nTarget 2: $" + str(alert_row["Target 2 (2 ATR)"])
+                    + "\n2HR: " + str(alert_row["2HR Trend"])
+                    + "\nDaily: " + str(alert_row["Daily Trend"])
+                    + "\nSwing: " + str(alert_row["🎯 SWING SIGNAL"])
                 )
+
+                send_discord_alert(alert_message)
 
         st.session_state[
             "previous_discord_signals"
@@ -855,7 +939,6 @@ if results:
 
             swing = str(row["🎯 SWING SIGNAL"])
 
-            # Light full-row background.
             if "BEARISH SWING WATCH" in swing:
 
                 row_color = (
@@ -875,7 +958,6 @@ if results:
             if row_color:
                 styles.loc[idx, :] = row_color
 
-            # Preserve individual signal colors.
             signal = str(row["1HR Signal"])
 
             if "BULLISH BREAKOUT" in signal:
@@ -912,7 +994,6 @@ if results:
                     "background-color: #e9ecef; color: black"
                 )
 
-            # Preserve timeframe indicators.
             for column in ("2HR Trend", "Daily Trend"):
 
                 value = str(row[column])
@@ -943,7 +1024,6 @@ if results:
                         "background-color: #e9ecef; color: black"
                     )
 
-            # Preserve swing signal indicators.
             if "BEARISH SWING WATCH" in swing:
 
                 styles.loc[idx, "🎯 SWING SIGNAL"] = (
@@ -1026,7 +1106,8 @@ else:
 
 
 # ============================================================
-# PRIVATE CLOSE-8 REVERSAL SCAN
+# PRIVATE CLOSE-8 REVERSAL SCANNER
+# USES THE SAME OWNER PASSWORD AS DISCORD TEST BUTTONS
 # ============================================================
 
 st.divider()
@@ -1034,231 +1115,163 @@ st.divider()
 st.subheader("🔒 Private Close-8 Reversal Scanner")
 
 st.caption(
-    "Private scan: identifies stocks that have made a strong "
-    "multi-day move and whose daily closing price has a whole-dollar "
-    "portion ending in 8."
+    "Owner-only scanner: looks for stocks with a strong multi-day "
+    "move and a daily closing price whose whole-dollar portion ends in 8."
 )
 
-private_password = st.secrets.get(
-    "PRIVATE_SCAN_PASSWORD",
-    ""
-)
+if st.session_state.get("owner_authenticated", False):
 
-if not private_password:
+    st.success("Private Close-8 Scanner unlocked.")
 
-    st.warning(
-        "Private scan is disabled. Add PRIVATE_SCAN_PASSWORD "
-        "to Streamlit Secrets to activate it."
+    st.markdown(
+        """
+        **Scan criteria**
+
+        - Strong 3-day move of at least 5%, OR strong 5-day move of at least 8%.
+        - Daily closing price has a whole-dollar portion ending in 8.
+        - Identifies potential reversal candles.
+        - Separates rejection patterns from watch setups.
+        """
     )
+
+    if st.button("🔎 Run Private Close-8 Scan"):
+
+        close8_results = []
+
+        with st.spinner(
+            "Scanning for Close-8 reversal candidates..."
+        ):
+
+            private_progress = st.progress(0)
+
+            for i, ticker in enumerate(stocks):
+
+                result = analyze_close8_reversal(ticker)
+
+                if result:
+                    close8_results.append(result)
+
+                private_progress.progress(
+                    (i + 1) / max(len(stocks), 1)
+                )
+
+            private_progress.empty()
+
+        if close8_results:
+
+            close8_df = pd.DataFrame(close8_results)
+
+            close8_df["_Priority"] = (
+                close8_df["Direction"].map(
+                    {
+                        "BEARISH": 0,
+                        "BEARISH WATCH": 1,
+                        "BULLISH": 2,
+                        "BULLISH WATCH": 3,
+                    }
+                )
+            )
+
+            close8_df = close8_df.sort_values(
+                "_Priority"
+            ).drop(
+                columns=["_Priority"]
+            )
+
+            def close8_style(dataframe):
+
+                styles = pd.DataFrame(
+                    "",
+                    index=dataframe.index,
+                    columns=dataframe.columns
+                )
+
+                for idx, row in dataframe.iterrows():
+
+                    direction = str(row["Direction"])
+
+                    if direction == "BEARISH":
+
+                        styles.loc[idx, :] = (
+                            "background-color: #f8d7da; "
+                            "color: #212529"
+                        )
+
+                    elif direction == "BULLISH":
+
+                        styles.loc[idx, :] = (
+                            "background-color: #d1e7dd; "
+                            "color: #212529"
+                        )
+
+                    else:
+
+                        styles.loc[idx, :] = (
+                            "background-color: #fff3cd; "
+                            "color: #212529"
+                        )
+
+                return styles
+
+            st.subheader("🎯 Private Close-8 Candidates")
+
+            st.dataframe(
+                close8_df.style.apply(
+                    close8_style,
+                    axis=None
+                ),
+                use_container_width=True,
+                hide_index=True,
+            )
+
+            bearish_count = (
+                close8_df["Direction"]
+                .str.contains("BEARISH")
+                .sum()
+            )
+
+            bullish_count = (
+                close8_df["Direction"]
+                .str.contains("BULLISH")
+                .sum()
+            )
+
+            watch_count = (
+                close8_df["Direction"]
+                .str.contains("WATCH")
+                .sum()
+            )
+
+            p1, p2, p3 = st.columns(3)
+
+            p1.metric(
+                "Bearish Candidates",
+                int(bearish_count)
+            )
+
+            p2.metric(
+                "Bullish Candidates",
+                int(bullish_count)
+            )
+
+            p3.metric(
+                "Watch Setups",
+                int(watch_count)
+            )
+
+            st.caption(
+                "A Close-8 match is a price filter, not an automatic entry. "
+                "Confirm the reversal before trading."
+            )
+
+        else:
+
+            st.info(
+                "No Close-8 candidates currently meet the multi-day move criteria."
+            )
 
 else:
 
-    with st.form("private_scan_login"):
-
-        entered_password = st.text_input(
-            "Enter private scan password",
-            type="password"
-        )
-
-        unlock = st.form_submit_button(
-            "Unlock Private Scan"
-        )
-
-        if unlock:
-
-            if hmac.compare_digest(
-                entered_password,
-                str(private_password)
-            ):
-
-                st.session_state[
-                    "close8_authenticated"
-                ] = True
-
-            else:
-
-                st.session_state[
-                    "close8_authenticated"
-                ] = False
-
-                st.error("Incorrect password.")
-
-    if st.session_state.get(
-        "close8_authenticated",
-        False
-    ):
-
-        st.success(
-            "Private Close-8 Scanner unlocked."
-        )
-
-        st.markdown(
-            """
-            **Scan criteria**
-
-            - Strong 3-day move of at least 5%, OR
-              strong 5-day move of at least 8%.
-            - Daily closing price has a whole-dollar portion
-              ending in 8.
-            - Identifies potential reversal candles.
-            - Separates confirmed rejection patterns from watch setups.
-            """
-        )
-
-        if st.button(
-            "🔎 Run Private Close-8 Scan"
-        ):
-
-            close8_results = []
-
-            with st.spinner(
-                "Scanning for Close-8 reversal candidates..."
-            ):
-
-                private_progress = st.progress(0)
-
-                for i, ticker in enumerate(stocks):
-
-                    result = analyze_close8_reversal(
-                        ticker
-                    )
-
-                    if result:
-                        close8_results.append(result)
-
-                    private_progress.progress(
-                        (i + 1) / max(len(stocks), 1)
-                    )
-
-                private_progress.empty()
-
-            if close8_results:
-
-                close8_df = pd.DataFrame(
-                    close8_results
-                )
-
-                close8_df["_Priority"] = (
-                    close8_df["Direction"].map(
-                        {
-                            "BEARISH": 0,
-                            "BEARISH WATCH": 1,
-                            "BULLISH": 2,
-                            "BULLISH WATCH": 3,
-                        }
-                    )
-                )
-
-                close8_df = close8_df.sort_values(
-                    "_Priority"
-                ).drop(
-                    columns=["_Priority"]
-                )
-
-                def close8_style(dataframe):
-
-                    styles = pd.DataFrame(
-                        "",
-                        index=dataframe.index,
-                        columns=dataframe.columns
-                    )
-
-                    for idx, row in dataframe.iterrows():
-
-                        direction = str(
-                            row["Direction"]
-                        )
-
-                        if direction == "BEARISH":
-
-                            styles.loc[idx, :] = (
-                                "background-color: #f8d7da; "
-                                "color: #212529"
-                            )
-
-                        elif direction == "BULLISH":
-
-                            styles.loc[idx, :] = (
-                                "background-color: #d1e7dd; "
-                                "color: #212529"
-                            )
-
-                        else:
-
-                            styles.loc[idx, :] = (
-                                "background-color: #fff3cd; "
-                                "color: #212529"
-                            )
-
-                    return styles
-
-                st.subheader(
-                    "🎯 Private Close-8 Candidates"
-                )
-
-                st.dataframe(
-                    close8_df.style.apply(
-                        close8_style,
-                        axis=None
-                    ),
-                    use_container_width=True,
-                    hide_index=True,
-                )
-
-                bearish_count = (
-                    close8_df["Direction"]
-                    .str.contains("BEARISH")
-                    .sum()
-                )
-
-                bullish_count = (
-                    close8_df["Direction"]
-                    .str.contains("BULLISH")
-                    .sum()
-                )
-
-                watch_count = (
-                    close8_df["Direction"]
-                    .str.contains("WATCH")
-                    .sum()
-                )
-
-                p1, p2, p3 = st.columns(3)
-
-                p1.metric(
-                    "Bearish Candidates",
-                    int(bearish_count)
-                )
-
-                p2.metric(
-                    "Bullish Candidates",
-                    int(bullish_count)
-                )
-
-                p3.metric(
-                    "Watch Setups",
-                    int(watch_count)
-                )
-
-                st.caption(
-                    "A Close-8 match is a price filter, not an "
-                    "automatic entry. Reversal confirmation is "
-                    "based on the daily candle's rejection behavior."
-                )
-
-            else:
-
-                st.info(
-                    "No Close-8 candidates currently meet the "
-                    "multi-day move criteria."
-                )
-
-        if st.button(
-            "🔒 Lock Private Scan"
-        ):
-
-            st.session_state[
-                "close8_authenticated"
-            ] = False
-
-            st.rerun()
+    st.info(
+        "This scanner is locked. Unlock Owner Controls above to access it."
+    )
