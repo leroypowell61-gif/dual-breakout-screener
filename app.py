@@ -1,6 +1,7 @@
 import streamlit as st
 import json
 import urllib.request
+import urllib.error
 import smtplib
 import ssl
 import hmac
@@ -26,10 +27,7 @@ st.set_page_config(
 
 st.title("⛄🦈 Snowman Shark Finder Screener")
 
-st_autorefresh(
-    interval=300000,
-    key="auto_refresh"
-)
+st_autorefresh(interval=300000, key="auto_refresh")
 
 
 # ============================================================
@@ -44,9 +42,7 @@ def send_discord_alert(message):
             st.error("DISCORD_WEBHOOK_URL is missing from Streamlit Secrets.")
             return False
 
-        payload = json.dumps({
-            "content": message
-        }).encode("utf-8")
+        payload = json.dumps({"content": message}).encode("utf-8")
 
         request = urllib.request.Request(
             webhook_url + "?wait=true",
@@ -104,9 +100,7 @@ def send_email_alert(subject, body):
 
 # ============================================================
 # OWNER-ONLY CONTROLS
-# ONE PASSWORD PROTECTS:
-# 1. PRIVATE CLOSE-8 SCANNER
-# 2. DISCORD TEST BUTTONS
+# PASSWORD PROTECTS PRIVATE SCANNER AND TEST BUTTONS
 # ============================================================
 
 OWNER_PASSWORD = str(st.secrets.get("OWNER_PASSWORD", ""))
@@ -117,7 +111,6 @@ if "owner_authenticated" not in st.session_state:
 with st.expander("🔐 Owner Controls", expanded=False):
 
     if not OWNER_PASSWORD:
-
         st.warning(
             "Owner-only tools are disabled. Add OWNER_PASSWORD "
             "to Streamlit Secrets to activate them."
@@ -126,7 +119,6 @@ with st.expander("🔐 Owner Controls", expanded=False):
     elif not st.session_state["owner_authenticated"]:
 
         with st.form("owner_login_form"):
-
             entered_owner_password = st.text_input(
                 "Owner password",
                 type="password"
@@ -137,29 +129,20 @@ with st.expander("🔐 Owner Controls", expanded=False):
             )
 
         if owner_login_clicked:
-
             if hmac.compare_digest(
                 entered_owner_password,
                 OWNER_PASSWORD
             ):
-
                 st.session_state["owner_authenticated"] = True
                 st.success("Owner controls unlocked.")
                 st.rerun()
-
             else:
-
                 st.error("Incorrect password.")
 
     else:
-
         st.success("Owner controls are unlocked.")
 
-        if st.button(
-            "🔒 Lock Owner Controls",
-            key="lock_owner_controls"
-        ):
-
+        if st.button("🔒 Lock Owner Controls", key="lock_owner_controls"):
             st.session_state["owner_authenticated"] = False
             st.rerun()
 
@@ -179,7 +162,6 @@ if st.session_state.get("owner_authenticated", False):
     def make_test_alert(kind):
 
         if kind == "bullish":
-
             return (
                 "⛄🦈 **SNOWMAN SHARK FINDER** 🦈⛄\n"
                 "━━━━━━━━━━━━━━━━━━━━\n"
@@ -201,7 +183,6 @@ if st.session_state.get("owner_authenticated", False):
             )
 
         if kind == "bearish":
-
             return (
                 "⛄🦈 **SNOWMAN SHARK FINDER** 🦈⛄\n"
                 "━━━━━━━━━━━━━━━━━━━━\n"
@@ -245,20 +226,12 @@ if st.session_state.get("owner_authenticated", False):
     ]
 
     for col, (label, kind) in zip(test_cols, test_buttons):
-
         with col:
-
-            if st.button(
-                label,
-                key=f"discord_test_{kind}"
-            ):
-
+            if st.button(label, key=f"discord_test_{kind}"):
                 if send_discord_alert(make_test_alert(kind)):
                     st.success("Test alert sent to Discord.")
 
-
 else:
-
     st.caption(
         "Owner-only scanner and Discord test controls are locked."
     )
@@ -287,23 +260,19 @@ stocks_input = st.text_area(
     height=100,
 )
 
-stocks = list(
-    dict.fromkeys(
-        symbol.strip().upper()
-        for symbol in stocks_input.split(",")
-        if symbol.strip()
-    )
-)
+stocks = list(dict.fromkeys(
+    symbol.strip().upper()
+    for symbol in stocks_input.split(",")
+    if symbol.strip()
+))
 
 col_scan, col_clear = st.columns(2)
 
 with col_scan:
-
     if st.button("🔄 Scan Now"):
         st.rerun()
 
 with col_clear:
-
     if st.button("Clear Cached Data"):
         st.cache_data.clear()
         st.rerun()
@@ -315,9 +284,7 @@ with col_clear:
 
 @st.cache_data(ttl=240, show_spinner=False)
 def get_data(ticker, interval, period):
-
     try:
-
         data = yf.download(
             ticker,
             period=period,
@@ -333,13 +300,7 @@ def get_data(ticker, interval, period):
         if isinstance(data.columns, pd.MultiIndex):
             data.columns = data.columns.get_level_values(0)
 
-        needed = [
-            "Open",
-            "High",
-            "Low",
-            "Close",
-            "Volume",
-        ]
+        needed = ["Open", "High", "Low", "Close", "Volume"]
 
         if not all(column in data.columns for column in needed):
             return None
@@ -376,15 +337,8 @@ def trend_state(data, timeframe, exclude_last=False):
     if len(close) < 25:
         return "⚪ INSUFFICIENT DATA"
 
-    ema9 = close.ewm(
-        span=9,
-        adjust=False
-    ).mean()
-
-    ema21 = close.ewm(
-        span=21,
-        adjust=False
-    ).mean()
+    ema9 = close.ewm(span=9, adjust=False).mean()
+    ema21 = close.ewm(span=21, adjust=False).mean()
 
     last_close = float(close.iloc[-1])
 
@@ -392,14 +346,12 @@ def trend_state(data, timeframe, exclude_last=False):
         ema9.iloc[-1] > ema21.iloc[-1]
         and last_close > ema21.iloc[-1]
     ):
-
         return "🟢 BULLISH CONTINUATION"
 
     if (
         ema9.iloc[-1] < ema21.iloc[-1]
         and last_close < ema21.iloc[-1]
     ):
-
         return "🔴 BEARISH CONTINUATION"
 
     return "🟡 MIXED / WAIT"
@@ -417,21 +369,15 @@ def daily_trend_state(data):
     frame = data.copy()
 
     try:
+        now_et = datetime.now(ZoneInfo("America/New_York"))
 
-        now_et = datetime.now(
-            ZoneInfo("America/New_York")
-        )
-
-        latest_date = pd.Timestamp(
-            frame.index[-1]
-        ).date()
+        latest_date = pd.Timestamp(frame.index[-1]).date()
 
         if (
             latest_date == now_et.date()
             and now_et.hour < 16
             and len(frame) > 25
         ):
-
             frame = frame.iloc[:-1]
 
     except Exception:
@@ -446,11 +392,7 @@ def daily_trend_state(data):
 
 def analyze_stock(ticker):
 
-    hourly = get_data(
-        ticker,
-        "1h",
-        "3mo"
-    )
+    hourly = get_data(ticker, "1h", "3mo")
 
     if hourly is None or len(hourly) < 25:
         return None
@@ -462,31 +404,14 @@ def analyze_stock(ticker):
 
     price = float(close.iloc[-1])
 
-    previous_high = float(
-        high.iloc[-21:-1].max()
-    )
+    previous_high = float(high.iloc[-21:-1].max())
+    previous_low = float(low.iloc[-21:-1].min())
 
-    previous_low = float(
-        low.iloc[-21:-1].min()
-    )
+    ema9 = close.ewm(span=9, adjust=False).mean()
+    ema21 = close.ewm(span=21, adjust=False).mean()
 
-    ema9 = close.ewm(
-        span=9,
-        adjust=False
-    ).mean()
-
-    ema21 = close.ewm(
-        span=21,
-        adjust=False
-    ).mean()
-
-    avg_volume = float(
-        volume.iloc[-21:-1].mean()
-    )
-
-    current_volume = float(
-        volume.iloc[-1]
-    )
+    avg_volume = float(volume.iloc[-21:-1].mean())
+    current_volume = float(volume.iloc[-1])
 
     volume_ok = (
         avg_volume > 0
@@ -524,15 +449,12 @@ def analyze_stock(ticker):
         axis=1,
     ).max(axis=1)
 
-    atr = float(
-        true_range.rolling(14).mean().iloc[-1]
-    )
+    atr = float(true_range.rolling(14).mean().iloc[-1])
 
     if not np.isfinite(atr) or atr <= 0:
         atr = max(price * 0.01, 0.01)
 
     if bullish_breakout:
-
         signal = "🟢 BULLISH BREAKOUT"
         entry = price
         entry_trigger = previous_high
@@ -541,7 +463,6 @@ def analyze_stock(ticker):
         target2 = entry + (2 * atr)
 
     elif bearish_breakdown:
-
         signal = "🔴 BEARISH BREAKDOWN"
         entry = price
         entry_trigger = previous_low
@@ -550,7 +471,6 @@ def analyze_stock(ticker):
         target2 = entry - (2 * atr)
 
     elif bullish_trend:
-
         signal = "🔵 BULLISH TREND"
         entry = price
         entry_trigger = float(ema9.iloc[-1])
@@ -559,7 +479,6 @@ def analyze_stock(ticker):
         target2 = entry + (2 * atr)
 
     elif bearish_trend:
-
         signal = "🟠 BEARISH TREND"
         entry = price
         entry_trigger = float(ema9.iloc[-1])
@@ -568,7 +487,6 @@ def analyze_stock(ticker):
         target2 = entry - (2 * atr)
 
     else:
-
         signal = "⚪ NO SIGNAL"
         entry = np.nan
         entry_trigger = np.nan
@@ -576,27 +494,19 @@ def analyze_stock(ticker):
         target1 = np.nan
         target2 = np.nan
 
-    # --------------------------------------------------------
     # 2HR CALCULATION
-    # --------------------------------------------------------
 
     two_hour = hourly.resample(
         "2h",
         label="left",
         closed="left"
-    ).agg(
-        {
-            "Open": "first",
-            "High": "max",
-            "Low": "min",
-            "Close": "last",
-            "Volume": "sum",
-        }
-    )
-
-    two_hour = two_hour.dropna(
-        subset=["Close"]
-    )
+    ).agg({
+        "Open": "first",
+        "High": "max",
+        "Low": "min",
+        "Close": "last",
+        "Volume": "sum",
+    }).dropna(subset=["Close"])
 
     two_hour_state = trend_state(
         two_hour,
@@ -604,45 +514,32 @@ def analyze_stock(ticker):
         exclude_last=True
     )
 
-    # --------------------------------------------------------
     # DAILY CALCULATION
-    # --------------------------------------------------------
 
-    daily = get_data(
-        ticker,
-        "1d",
-        "6mo"
-    )
-
+    daily = get_data(ticker, "1d", "6mo")
     daily_state = daily_trend_state(daily)
 
-    # --------------------------------------------------------
     # SWING AGREEMENT
-    # --------------------------------------------------------
 
     if (
         "BULLISH CONTINUATION" in two_hour_state
         and "BULLISH CONTINUATION" in daily_state
     ):
-
         swing_setup = "🟢 BULLISH SWING WATCH"
 
     elif (
         "BEARISH CONTINUATION" in two_hour_state
         and "BEARISH CONTINUATION" in daily_state
     ):
-
         swing_setup = "🔴 BEARISH SWING WATCH"
 
     elif (
         "INSUFFICIENT DATA" in two_hour_state
         or "INSUFFICIENT DATA" in daily_state
     ):
-
         swing_setup = "⚪ NOT ENOUGH DATA"
 
     else:
-
         swing_setup = "🟡 WAIT — TIMEFRAMES MIXED"
 
     return {
@@ -664,38 +561,28 @@ def analyze_stock(ticker):
 
 
 # ============================================================
-# PRIVATE CLOSE-8 REVERSAL ANALYSIS
+# PRIVATE DAILY HIGH/LOW 8 REVERSAL ANALYSIS
 # ============================================================
 
-def analyze_close8_reversal(ticker):
+def analyze_daily8_reversal(ticker):
 
-    daily = get_data(
-        ticker,
-        "1d",
-        "6mo"
-    )
+    daily = get_data(ticker, "1d", "6mo")
 
     if daily is None or len(daily) < 10:
         return None
 
     frame = daily.copy()
 
+    # Ignore today's unfinished candle during regular market hours.
     try:
-
-        now_et = datetime.now(
-            ZoneInfo("America/New_York")
-        )
-
-        latest_date = pd.Timestamp(
-            frame.index[-1]
-        ).date()
+        now_et = datetime.now(ZoneInfo("America/New_York"))
+        latest_date = pd.Timestamp(frame.index[-1]).date()
 
         if (
             latest_date == now_et.date()
             and now_et.hour < 16
             and len(frame) > 10
         ):
-
             frame = frame.iloc[:-1]
 
     except Exception:
@@ -712,21 +599,20 @@ def analyze_close8_reversal(ticker):
     high = float(last["High"])
     low = float(last["Low"])
 
-    close8 = int(np.floor(close)) % 10 == 8
+    # DAILY HIGH AND LOW MUST HAVE A WHOLE-DOLLAR DIGIT OF 8.
+    high8 = int(np.floor(high)) % 10 == 8
+    low8 = int(np.floor(low)) % 10 == 8
 
-    if not close8:
+    if not high8 and not low8:
         return None
+
+    # MULTI-DAY PRICE MOVEMENT
 
     close_3_days = float(frame["Close"].iloc[-4])
     close_5_days = float(frame["Close"].iloc[-6])
 
-    move_3d = (
-        (close / close_3_days) - 1
-    ) * 100
-
-    move_5d = (
-        (close / close_5_days) - 1
-    ) * 100
+    move_3d = ((close / close_3_days) - 1) * 100
+    move_5d = ((close / close_5_days) - 1) * 100
 
     strong_up = (
         move_3d >= 5
@@ -741,22 +627,14 @@ def analyze_close8_reversal(ticker):
     if not strong_up and not strong_down:
         return None
 
+    # DAILY CANDLE REJECTION
+
     body = abs(close - open_price)
 
-    upper_wick = high - max(
-        close,
-        open_price
-    )
+    upper_wick = high - max(close, open_price)
+    lower_wick = min(close, open_price) - low
 
-    lower_wick = min(
-        close,
-        open_price
-    ) - low
-
-    minimum_wick = max(
-        close * 0.002,
-        0.01
-    )
+    minimum_wick = max(close * 0.002, 0.01)
 
     bearish_rejection = (
         upper_wick >= max(body * 1.2, minimum_wick)
@@ -768,32 +646,58 @@ def analyze_close8_reversal(ticker):
         and close > float(previous["Close"])
     )
 
-    if strong_up and bearish_rejection:
+    # IDENTIFY THE DAILY 8 LEVEL
+
+    if high8 and low8:
+        level = "🟣 HIGH 8 + LOW 8"
+    elif high8:
+        level = "🟣 HIGH 8"
+    else:
+        level = "🟣 LOW 8"
+
+    # REVERSAL DIRECTION
+
+    if high8 and strong_up and bearish_rejection:
 
         setup = "🔴 POTENTIAL BEARISH REVERSAL"
         direction = "BEARISH"
         move = max(move_3d, move_5d)
 
-    elif strong_down and bullish_rejection:
+    elif low8 and strong_down and bullish_rejection:
 
         setup = "🟢 POTENTIAL BULLISH REVERSAL"
         direction = "BULLISH"
         move = min(move_3d, move_5d)
 
-    elif strong_up:
+    elif high8 and strong_up:
 
         setup = "🟡 BEARISH WATCH — NO CONFIRMATION"
         direction = "BEARISH WATCH"
         move = max(move_3d, move_5d)
 
-    else:
+    elif low8 and strong_down:
 
         setup = "🟡 BULLISH WATCH — NO CONFIRMATION"
         direction = "BULLISH WATCH"
         move = min(move_3d, move_5d)
 
+    elif high8 and strong_down:
+
+        setup = "🟡 HIGH 8 WATCH — MIXED MOVE"
+        direction = "WATCH"
+        move = move_3d
+
+    else:
+
+        setup = "🟡 LOW 8 WATCH — MIXED MOVE"
+        direction = "WATCH"
+        move = move_3d
+
     return {
         "Ticker": ticker,
+        "Daily 8 Level": level,
+        "Daily High": round(high, 2),
+        "Daily Low": round(low, 2),
         "Daily Close": round(close, 2),
         "3-Day Move %": round(move_3d, 2),
         "5-Day Move %": round(move_5d, 2),
@@ -807,9 +711,7 @@ def analyze_close8_reversal(ticker):
 # MAIN SCREENER
 # ============================================================
 
-st.write(
-    f"**Stocks loaded:** {len(stocks)}"
-)
+st.write(f"**Stocks loaded:** {len(stocks)}")
 
 st.write(
     "Scanning 1HR signals, 2HR continuation, and actual Daily trends. "
@@ -834,9 +736,7 @@ with st.spinner("Scanning stocks across timeframes..."):
         if result:
             results.append(result)
 
-        progress.progress(
-            (i + 1) / max(len(stocks), 1)
-        )
+        progress.progress((i + 1) / max(len(stocks), 1))
 
     progress.empty()
 
@@ -845,9 +745,7 @@ if results:
 
     df = pd.DataFrame(results)
 
-    # --------------------------------------------------------
-    # SORTING
-    # --------------------------------------------------------
+    # SORT BEARISH FIRST, THEN BULLISH
 
     def priority(row):
 
@@ -856,38 +754,23 @@ if results:
 
         if "BEARISH SWING WATCH" in swing:
             return 0
-
         if "BEARISH BREAKDOWN" in signal:
             return 1
-
         if "BEARISH TREND" in signal:
             return 2
-
         if "BULLISH SWING WATCH" in swing:
             return 3
-
         if "BULLISH BREAKOUT" in signal:
             return 4
-
         if "BULLISH TREND" in signal:
             return 5
 
         return 6
 
-    df["_Priority"] = df.apply(
-        priority,
-        axis=1
-    )
+    df["_Priority"] = df.apply(priority, axis=1)
+    df = df.sort_values("_Priority").drop(columns=["_Priority"])
 
-    df = df.sort_values(
-        "_Priority"
-    ).drop(
-        columns=["_Priority"]
-    )
-
-    # --------------------------------------------------------
     # AUTOMATIC DISCORD BREAKOUT / BREAKDOWN ALERTS
-    # --------------------------------------------------------
 
     current_signals = {
         row["Ticker"]: row["1HR Signal"]
@@ -900,9 +783,9 @@ if results:
 
     if "previous_discord_signals" not in st.session_state:
 
-        st.session_state[
-            "previous_discord_signals"
-        ] = current_signals.copy()
+        st.session_state["previous_discord_signals"] = (
+            current_signals.copy()
+        )
 
     else:
 
@@ -919,15 +802,12 @@ if results:
                 ].iloc[0]
 
                 if "BULLISH" in signal:
-
                     alert_message = (
                         "⛄🦈 **SNOWMAN SHARK FINDER** 🦈⛄\n"
                         "━━━━━━━━━━━━━━━━━━━━\n"
                         "🟢🚀 **SNOWMAN BREAKOUT ALERT** 🚀🟢\n"
                     )
-
                 else:
-
                     alert_message = (
                         "⛄🦈 **SNOWMAN SHARK FINDER** 🦈⛄\n"
                         "━━━━━━━━━━━━━━━━━━━━\n"
@@ -953,13 +833,11 @@ if results:
 
                 send_discord_alert(alert_message)
 
-        st.session_state[
-            "previous_discord_signals"
-        ] = current_signals.copy()
+        st.session_state["previous_discord_signals"] = (
+            current_signals.copy()
+        )
 
-    # --------------------------------------------------------
     # TABLE COLORS
-    # --------------------------------------------------------
 
     def style_table(dataframe):
 
@@ -974,19 +852,14 @@ if results:
             swing = str(row["🎯 SWING SIGNAL"])
 
             if "BEARISH SWING WATCH" in swing:
-
                 row_color = (
                     "background-color: #f8d7da; color: #212529"
                 )
-
             elif "BULLISH SWING WATCH" in swing:
-
                 row_color = (
                     "background-color: #d1e7dd; color: #212529"
                 )
-
             else:
-
                 row_color = ""
 
             if row_color:
@@ -995,35 +868,26 @@ if results:
             signal = str(row["1HR Signal"])
 
             if "BULLISH BREAKOUT" in signal:
-
                 styles.loc[idx, "1HR Signal"] = (
                     "background-color: #198754; color: white; "
                     "font-weight: bold"
                 )
-
             elif "BULLISH TREND" in signal:
-
                 styles.loc[idx, "1HR Signal"] = (
                     "background-color: #0d6efd; color: white; "
                     "font-weight: bold"
                 )
-
             elif "BEARISH TREND" in signal:
-
                 styles.loc[idx, "1HR Signal"] = (
                     "background-color: #fd7e14; color: black; "
                     "font-weight: bold"
                 )
-
             elif "BEARISH BREAKDOWN" in signal:
-
                 styles.loc[idx, "1HR Signal"] = (
                     "background-color: #dc3545; color: white; "
                     "font-weight: bold"
                 )
-
             elif "NO SIGNAL" in signal:
-
                 styles.loc[idx, "1HR Signal"] = (
                     "background-color: #e9ecef; color: black"
                 )
@@ -1033,47 +897,35 @@ if results:
                 value = str(row[column])
 
                 if "BULLISH CONTINUATION" in value:
-
                     styles.loc[idx, column] = (
                         "background-color: #0d6efd; color: white; "
                         "font-weight: bold"
                     )
-
                 elif "BEARISH CONTINUATION" in value:
-
                     styles.loc[idx, column] = (
                         "background-color: #fd7e14; color: black; "
                         "font-weight: bold"
                     )
-
                 elif "MIXED" in value:
-
                     styles.loc[idx, column] = (
                         "background-color: #fff3cd; color: black"
                     )
-
                 elif "INSUFFICIENT DATA" in value:
-
                     styles.loc[idx, column] = (
                         "background-color: #e9ecef; color: black"
                     )
 
             if "BEARISH SWING WATCH" in swing:
-
                 styles.loc[idx, "🎯 SWING SIGNAL"] = (
                     "background-color: #dc3545; color: white; "
                     "font-weight: bold"
                 )
-
             elif "BULLISH SWING WATCH" in swing:
-
                 styles.loc[idx, "🎯 SWING SIGNAL"] = (
                     "background-color: #198754; color: white; "
                     "font-weight: bold"
                 )
-
             elif "WAIT" in swing:
-
                 styles.loc[idx, "🎯 SWING SIGNAL"] = (
                     "background-color: #fff3cd; color: black"
                 )
@@ -1083,27 +935,17 @@ if results:
     st.subheader("📊 Live Screener Results")
 
     st.dataframe(
-        df.style.apply(
-            style_table,
-            axis=None
-        ),
+        df.style.apply(style_table, axis=None),
         use_container_width=True,
         hide_index=True,
     )
 
-    # --------------------------------------------------------
     # SIGNAL SUMMARY
-    # --------------------------------------------------------
 
     st.subheader("🎯 Signal Summary")
 
-    bullish = df["1HR Signal"].str.contains(
-        "BULLISH"
-    ).sum()
-
-    bearish = df["1HR Signal"].str.contains(
-        "BEARISH"
-    ).sum()
+    bullish = df["1HR Signal"].str.contains("BULLISH").sum()
+    bearish = df["1HR Signal"].str.contains("BEARISH").sum()
 
     bullish_swings = df["🎯 SWING SIGNAL"].str.contains(
         "BULLISH SWING WATCH"
@@ -1140,50 +982,54 @@ else:
 
 
 # ============================================================
-# PRIVATE CLOSE-8 REVERSAL SCANNER
-# USES THE SAME OWNER PASSWORD AS DISCORD TEST BUTTONS
+# PRIVATE DAILY HIGH/LOW 8 REVERSAL SCANNER
+# OWNER PASSWORD REQUIRED
 # ============================================================
 
 st.divider()
 
-st.subheader("🔒 Private Close-8 Reversal Scanner")
+st.subheader("🔒 Private Daily High/Low 8 Reversal Scanner")
 
 st.caption(
-    "Owner-only scanner: looks for stocks with a strong multi-day "
-    "move and a daily closing price whose whole-dollar portion ends in 8."
+    "Owner-only scanner. Looks for strong multi-day moves that reach "
+    "a daily HIGH or LOW with a whole-dollar price ending in 8."
 )
 
 if st.session_state.get("owner_authenticated", False):
 
-    st.success("Private Close-8 Scanner unlocked.")
+    st.success("Private Daily High/Low 8 Scanner unlocked.")
 
     st.markdown(
         """
         **Scan criteria**
 
+        - Daily HIGH or LOW has a whole-dollar price ending in 8.
         - Strong 3-day move of at least 5%, OR strong 5-day move of at least 8%.
-        - Daily closing price has a whole-dollar portion ending in 8.
-        - Identifies potential reversal candles.
-        - Separates rejection patterns from watch setups.
+        - Looks for bearish rejection after a run-up.
+        - Looks for bullish rejection after a selloff.
+        - Red = potential bearish reversal.
+        - Green = potential bullish reversal.
+        - Yellow = watch setup without confirmation.
+        - Purple = Daily High/Low 8 price level.
         """
     )
 
-    if st.button("🔎 Run Private Close-8 Scan"):
+    if st.button("🔎 Run Private Daily High/Low 8 Scan"):
 
-        close8_results = []
+        daily8_results = []
 
         with st.spinner(
-            "Scanning for Close-8 reversal candidates..."
+            "Scanning daily highs and lows for 8 reversal candidates..."
         ):
 
             private_progress = st.progress(0)
 
             for i, ticker in enumerate(stocks):
 
-                result = analyze_close8_reversal(ticker)
+                result = analyze_daily8_reversal(ticker)
 
                 if result:
-                    close8_results.append(result)
+                    daily8_results.append(result)
 
                 private_progress.progress(
                     (i + 1) / max(len(stocks), 1)
@@ -1191,28 +1037,25 @@ if st.session_state.get("owner_authenticated", False):
 
             private_progress.empty()
 
-        if close8_results:
+        if daily8_results:
 
-            close8_df = pd.DataFrame(close8_results)
+            daily8_df = pd.DataFrame(daily8_results)
 
-            close8_df["_Priority"] = (
-                close8_df["Direction"].map(
-                    {
-                        "BEARISH": 0,
-                        "BEARISH WATCH": 1,
-                        "BULLISH": 2,
-                        "BULLISH WATCH": 3,
-                    }
-                )
+            daily8_df["_Priority"] = (
+                daily8_df["Direction"].map({
+                    "BEARISH": 0,
+                    "BEARISH WATCH": 1,
+                    "BULLISH": 2,
+                    "BULLISH WATCH": 3,
+                    "WATCH": 4,
+                }).fillna(5)
             )
 
-            close8_df = close8_df.sort_values(
+            daily8_df = daily8_df.sort_values(
                 "_Priority"
-            ).drop(
-                columns=["_Priority"]
-            )
+            ).drop(columns=["_Priority"])
 
-            def close8_style(dataframe):
+            def daily8_style(dataframe):
 
                 styles = pd.DataFrame(
                     "",
@@ -1225,33 +1068,57 @@ if st.session_state.get("owner_authenticated", False):
                     direction = str(row["Direction"])
 
                     if direction == "BEARISH":
-
-                        styles.loc[idx, :] = (
+                        row_color = (
                             "background-color: #f8d7da; "
                             "color: #212529"
                         )
 
                     elif direction == "BULLISH":
-
-                        styles.loc[idx, :] = (
+                        row_color = (
                             "background-color: #d1e7dd; "
                             "color: #212529"
                         )
 
                     else:
-
-                        styles.loc[idx, :] = (
+                        row_color = (
                             "background-color: #fff3cd; "
                             "color: #212529"
                         )
 
+                    styles.loc[idx, :] = row_color
+
+                    # Purple Daily 8 level column overrides row color.
+                    styles.loc[idx, "Daily 8 Level"] = (
+                        "background-color: #7030a0; "
+                        "color: white; font-weight: bold"
+                    )
+
+                    # Color the reversal setup cell too.
+                    if direction == "BEARISH":
+                        styles.loc[idx, "Reversal Setup"] = (
+                            "background-color: #dc3545; "
+                            "color: white; font-weight: bold"
+                        )
+
+                    elif direction == "BULLISH":
+                        styles.loc[idx, "Reversal Setup"] = (
+                            "background-color: #198754; "
+                            "color: white; font-weight: bold"
+                        )
+
+                    else:
+                        styles.loc[idx, "Reversal Setup"] = (
+                            "background-color: #ffc107; "
+                            "color: black; font-weight: bold"
+                        )
+
                 return styles
 
-            st.subheader("🎯 Private Close-8 Candidates")
+            st.subheader("🎯 Private Daily 8 Candidates")
 
             st.dataframe(
-                close8_df.style.apply(
-                    close8_style,
+                daily8_df.style.apply(
+                    daily8_style,
                     axis=None
                 ),
                 use_container_width=True,
@@ -1259,49 +1126,35 @@ if st.session_state.get("owner_authenticated", False):
             )
 
             bearish_count = (
-                close8_df["Direction"]
-                .str.contains("BEARISH")
-                .sum()
+                daily8_df["Direction"].str.contains("BEARISH").sum()
             )
 
             bullish_count = (
-                close8_df["Direction"]
-                .str.contains("BULLISH")
-                .sum()
+                daily8_df["Direction"].str.contains("BULLISH").sum()
             )
 
             watch_count = (
-                close8_df["Direction"]
-                .str.contains("WATCH")
-                .sum()
+                daily8_df["Direction"].str.contains("WATCH").sum()
+                + (daily8_df["Direction"] == "WATCH").sum()
             )
 
             p1, p2, p3 = st.columns(3)
 
-            p1.metric(
-                "Bearish Candidates",
-                int(bearish_count)
-            )
-
-            p2.metric(
-                "Bullish Candidates",
-                int(bullish_count)
-            )
-
-            p3.metric(
-                "Watch Setups",
-                int(watch_count)
-            )
+            p1.metric("Bearish Candidates", int(bearish_count))
+            p2.metric("Bullish Candidates", int(bullish_count))
+            p3.metric("Watch Setups", int(watch_count))
 
             st.caption(
-                "A Close-8 match is a price filter, not an automatic entry. "
-                "Confirm the reversal before trading."
+                "The purple level identifies the daily high or low ending "
+                "in 8. A match is not an automatic entry. Confirm price "
+                "action before trading."
             )
 
         else:
 
             st.info(
-                "No Close-8 candidates currently meet the multi-day move criteria."
+                "No Daily High/Low 8 candidates currently meet the "
+                "multi-day move criteria."
             )
 
 else:
