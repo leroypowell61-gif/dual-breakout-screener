@@ -100,6 +100,37 @@ def send_discord_alert(message):
 
 
 # ============================================================
+# DISCORD CONNECTION TEST
+# ============================================================
+
+with st.expander("📲 Discord Connection Test"):
+
+    st.write(
+        "Send a test message to your separate Discord scanner channel."
+    )
+
+    if st.button("🚀 Send Test Discord Alert"):
+
+        test_message = (
+            "⛄🦈 SNOWMAN SHARK FINDER\n\n"
+            "✅ DISCORD CONNECTION SUCCESSFUL!\n\n"
+            "Your scanner is connected to Discord.\n"
+            "Scanner alerts will appear in this channel."
+        )
+
+        if send_discord_alert(test_message):
+
+            st.success("Discord test delivered!")
+
+        else:
+
+            st.error(
+                "Discord test failed. Check your DISCORD_WEBHOOK_URL "
+                "in Streamlit Secrets."
+            )
+
+
+# ============================================================
 # STOCK LIST
 # ============================================================
 
@@ -1173,4 +1204,3 @@ else:
             ] = False
 
             st.rerun()
-
