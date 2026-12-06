@@ -1,5 +1,6 @@
 import os
 import secrets
+import logging
 from urllib.parse import urlencode
 
 import httpx
@@ -7,6 +8,10 @@ import stripe
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import RedirectResponse, JSONResponse
 from itsdangerous import URLSafeTimedSerializer, BadSignature, SignatureExpired
+
+# Logging
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger("snowman_membership")
 
 app = FastAPI(title="Snowman Shark Membership API")
 
@@ -31,7 +36,10 @@ if STRIPE_SECRET_KEY:
 def serializer():
     if not SIGNING_SECRET:
         raise RuntimeError("Missing APP_SIGNING_SECRET")
-    return URLSafeTimedSerializer(SIGNING_SECRET, salt="discord-oauth")
+    return URLSafeTimedSerializer(
+        SIGNING_SECRET,
+        salt="discord-oauth"
+    )
 
 
 def configured(*values):
@@ -40,7 +48,10 @@ def configured(*values):
 
 @app.get("/")
 def health():
-    return {"service": "Snowman Shark Membership", "status": "running"}
+    return {
+        "service": "Snowman Shark Membership",
+        "status": "running"
+    }
 
 
 @app.get("/start")
@@ -50,7 +61,13 @@ def start(plan: str):
 
     price = DISCORD_PRICE if plan == "discord" else VIP_PRICE
 
-    if not configured(STRIPE_SECRET_KEY, price, CLIENT_ID, REDIRECT_URI, SIGNING_SECRET):
+    if not configured(
+        STRIPE_SECRET_KEY,
+        price,
+        CLIENT_ID,
+        REDIRECT_URI,
+        SIGNING_SECRET
+    ):
         raise HTTPException(503, "Membership service is not configured")
 
     state = serializer().dumps({
@@ -76,15 +93,20 @@ async def discord_callback(code: str, state: str):
     try:
         data = serializer().loads(state, max_age=600)
     except (BadSignature, SignatureExpired, RuntimeError):
-        raise HTTPException(400, "Sign-in expired. Please try again.")
+        raise HTTPException(
+            400,
+            "Sign-in expired. Please try again."
+        )
 
     plan = data.get("plan")
+
     if plan not in ("discord", "vip"):
         raise HTTPException(400, "Invalid plan")
 
     price = DISCORD_PRICE if plan == "discord" else VIP_PRICE
 
     async with httpx.AsyncClient(timeout=20) as client:
+
         token = await client.post(
             "https://discord.com/api/oauth2/token",
             data={
@@ -94,28 +116,40 @@ async def discord_callback(code: str, state: str):
                 "code": code,
                 "redirect_uri": REDIRECT_URI
             },
-            headers={"Content-Type": "application/x-www-form-urlencoded"}
+            headers={
+                "Content-Type": "application/x-www-form-urlencoded"
+            }
         )
 
         if token.status_code != 200:
+            logger.error(
+                "Discord OAuth token failed: HTTP %s",
+                token.status_code
+            )
             raise HTTPException(400, "Discord sign-in failed")
 
         access_token = token.json()["access_token"]
 
         user = await client.get(
             "https://discord.com/api/users/@me",
-            headers={"Authorization": f"Bearer {access_token}"}
+            headers={
+                "Authorization": f"Bearer {access_token}"
+            }
         )
 
         if user.status_code != 200:
-            raise HTTPException(400, "Could not verify Discord account")
+            raise HTTPException(
+                400,
+                "Could not verify Discord account"
+            )
 
         discord_id = str(user.json()["id"])
 
-        # Confirm the customer is already in your Discord server.
         member = await client.get(
             f"https://discord.com/api/v10/guilds/{GUILD_ID}/members/{discord_id}",
-            headers={"Authorization": f"Bot {BOT_TOKEN}"}
+            headers={
+                "Authorization": f"Bot {BOT_TOKEN}"
+            }
         )
 
         if member.status_code == 404:
@@ -125,12 +159,20 @@ async def discord_callback(code: str, state: str):
             )
 
         if member.status_code != 200:
-            raise HTTPException(502, "Could not verify server membership")
+            raise HTTPException(
+                502,
+                "Could not verify server membership"
+            )
 
     try:
         checkout = stripe.checkout.Session.create(
             mode="subscription",
-            line_items=[{"price": price, "quantity": 1}],
+            line_items=[
+                {
+                    "price": price,
+                    "quantity": 1
+                }
+            ],
             success_url=os.getenv("CHECKOUT_SUCCESS_URL"),
             cancel_url=os.getenv("CHECKOUT_CANCEL_URL"),
             client_reference_id=discord_id,
@@ -147,100 +189,242 @@ async def discord_callback(code: str, state: str):
             },
             allow_promotion_codes=True
         )
-    except Exception:
-        raise HTTPException(502, "Could not create checkout session")
 
-    return RedirectResponse(checkout.url, status_code=303)
+    except Exception:
+        logger.exception("Stripe checkout creation failed")
+        raise HTTPException(
+            502,
+            "Could not create checkout session"
+        )
+
+    return RedirectResponse(
+        checkout.url,
+        status_code=303
+    )
 
 
 async def change_role(user_id, role_id, add):
+
     if not configured(BOT_TOKEN, GUILD_ID, role_id):
-        raise RuntimeError("Discord role settings are incomplete")
+        raise RuntimeError(
+            "Discord role settings are incomplete"
+        )
 
     url = (
         f"https://discord.com/api/v10/guilds/{GUILD_ID}"
         f"/members/{user_id}/roles/{role_id}"
     )
 
-    headers = {"Authorization": f"Bot {BOT_TOKEN}"}
+    headers = {
+        "Authorization": f"Bot {BOT_TOKEN}"
+    }
 
     async with httpx.AsyncClient(timeout=20) as client:
+
         if add:
-            response = await client.put(url, headers=headers)
+            response = await client.put(
+                url,
+                headers=headers
+            )
         else:
-            response = await client.delete(url, headers=headers)
+            response = await client.delete(
+                url,
+                headers=headers
+            )
 
     if response.status_code != 204:
+        logger.error(
+            "Discord role update failed. "
+            "User=%s Role=%s Add=%s HTTP=%s Response=%s",
+            user_id,
+            role_id,
+            add,
+            response.status_code,
+            response.text[:1000]
+        )
+
         raise RuntimeError(
             f"Discord role update failed: HTTP {response.status_code}"
         )
 
+    logger.info(
+        "Discord role updated successfully. User=%s Role=%s Add=%s",
+        user_id,
+        role_id,
+        add
+    )
+
 
 async def sync_roles(user_id, plan):
+
     if plan == "vip":
-        await change_role(user_id, VIP_ROLE, True)
+
+        await change_role(
+            user_id,
+            VIP_ROLE,
+            True
+        )
+
         if MEMBER_ROLE:
-            await change_role(user_id, MEMBER_ROLE, False)
+            await change_role(
+                user_id,
+                MEMBER_ROLE,
+                False
+            )
 
     elif plan == "discord":
-        await change_role(user_id, MEMBER_ROLE, True)
+
+        await change_role(
+            user_id,
+            MEMBER_ROLE,
+            True
+        )
+
         if VIP_ROLE:
-            await change_role(user_id, VIP_ROLE, False)
+            await change_role(
+                user_id,
+                VIP_ROLE,
+                False
+            )
 
     else:
+
         if MEMBER_ROLE:
-            await change_role(user_id, MEMBER_ROLE, False)
+            await change_role(
+                user_id,
+                MEMBER_ROLE,
+                False
+            )
+
         if VIP_ROLE:
-            await change_role(user_id, VIP_ROLE, False)
+            await change_role(
+                user_id,
+                VIP_ROLE,
+                False
+            )
 
 
 @app.post("/stripe/webhook")
 async def stripe_webhook(request: Request):
-    if not configured(STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET):
-        raise HTTPException(503, "Stripe webhook is not configured")
+
+    if not configured(
+        STRIPE_SECRET_KEY,
+        STRIPE_WEBHOOK_SECRET
+    ):
+        raise HTTPException(
+            503,
+            "Stripe webhook is not configured"
+        )
 
     payload = await request.body()
     signature = request.headers.get("stripe-signature")
 
     try:
         event = stripe.Webhook.construct_event(
-            payload, signature, STRIPE_WEBHOOK_SECRET
+            payload,
+            signature,
+            STRIPE_WEBHOOK_SECRET
         )
+
     except Exception:
-        raise HTTPException(400, "Invalid Stripe signature")
+        logger.exception("Stripe webhook signature verification failed")
+        raise HTTPException(
+            400,
+            "Invalid Stripe signature"
+        )
 
     event_type = event["type"]
     obj = event["data"]["object"]
 
+    logger.info(
+        "Stripe webhook received: %s",
+        event_type
+    )
+
     try:
+
         if event_type in (
             "customer.subscription.created",
             "customer.subscription.updated"
         ):
+
             metadata = obj.get("metadata", {}) or {}
+
             user_id = metadata.get("discord_user_id")
             plan = metadata.get("plan")
             status = obj.get("status")
 
-            if user_id and status in ("active", "trialing"):
-                await sync_roles(str(user_id), plan)
+            logger.info(
+                "Subscription event: user=%s plan=%s status=%s",
+                user_id,
+                plan,
+                status
+            )
 
-            elif user_id and status in (
-                "canceled", "unpaid", "incomplete_expired"
+            if not user_id or plan not in ("discord", "vip"):
+                logger.error(
+                    "Subscription metadata missing or invalid. "
+                    "Subscription=%s",
+                    obj.get("id")
+                )
+                return JSONResponse({
+                    "received": True,
+                    "warning": "Missing or invalid subscription metadata"
+                })
+
+            if status in ("active", "trialing"):
+
+                await sync_roles(
+                    str(user_id),
+                    plan
+                )
+
+            elif status in (
+                "canceled",
+                "unpaid",
+                "incomplete_expired"
             ):
-                await sync_roles(str(user_id), None)
+
+                await sync_roles(
+                    str(user_id),
+                    None
+                )
 
         elif event_type == "customer.subscription.deleted":
+
             metadata = obj.get("metadata", {}) or {}
             user_id = metadata.get("discord_user_id")
 
             if user_id:
-                await sync_roles(str(user_id), None)
+                logger.info(
+                    "Removing paid roles for user %s",
+                    user_id
+                )
+
+                await sync_roles(
+                    str(user_id),
+                    None
+                )
+
+            else:
+                logger.error(
+                    "Deleted subscription missing Discord user ID"
+                )
 
         # Failed invoices do not immediately remove access.
         # Stripe may retry the payment.
 
     except Exception:
-        raise HTTPException(500, "Membership update failed; Stripe can retry")
+        logger.exception(
+            "Membership webhook processing failed. Event=%s",
+            event_type
+        )
 
-    return JSONResponse({"received": True})
+        raise HTTPException(
+            500,
+            "Membership update failed; Stripe can retry"
+        )
+
+    return JSONResponse({
+        "received": True
+    })
