@@ -9,7 +9,6 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import RedirectResponse, JSONResponse
 from itsdangerous import URLSafeTimedSerializer, BadSignature, SignatureExpired
 
-# Logging
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("snowman_membership")
 
@@ -29,6 +28,9 @@ MEMBER_ROLE = os.getenv("DISCORD_MEMBER_ROLE_ID", "")
 VIP_ROLE = os.getenv("DISCORD_VIP_ROLE_ID", "")
 SIGNING_SECRET = os.getenv("APP_SIGNING_SECRET", "")
 
+SCREENER_APP_URL = os.getenv("SCREENER_APP_URL", "").rstrip("/")
+SCREENER_REDIRECT_URI = os.getenv("DISCORD_SCREENER_REDIRECT_URI", "")
+
 if STRIPE_SECRET_KEY:
     stripe.api_key = STRIPE_SECRET_KEY
 
@@ -36,10 +38,15 @@ if STRIPE_SECRET_KEY:
 def serializer():
     if not SIGNING_SECRET:
         raise RuntimeError("Missing APP_SIGNING_SECRET")
+    return URLSafeTimedSerializer(SIGNING_SECRET, salt="discord-oauth")
 
+
+def screener_serializer():
+    if not SIGNING_SECRET:
+        raise RuntimeError("Missing APP_SIGNING_SECRET")
     return URLSafeTimedSerializer(
         SIGNING_SECRET,
-        salt="discord-oauth"
+        salt="snowman-screener-session"
     )
 
 
@@ -48,16 +55,38 @@ def configured(*values):
 
 
 def stripe_object_to_dict(obj):
-    """Convert Stripe API objects into ordinary Python dictionaries."""
     if isinstance(obj, dict):
         return obj
-
     if hasattr(obj, "to_dict"):
         return obj.to_dict()
+    raise TypeError(f"Unexpected Stripe object: {type(obj).__name__}")
 
-    raise TypeError(
-        f"Unexpected Stripe object type: {type(obj).__name__}"
-    )
+
+def screener_has_vip_access(discord_id):
+    """Only active or trialing $29.99 VIP subscriptions qualify."""
+    if not STRIPE_SECRET_KEY:
+        raise RuntimeError("Stripe is not configured")
+
+    for status in ("active", "trialing"):
+        query = (
+            f"metadata['discord_user_id']:'{discord_id}' "
+            f"AND metadata['plan']:'vip' AND status:'{status}'"
+        )
+
+        matches = stripe.Subscription.search(query=query, limit=100)
+
+        for subscription in matches.data:
+            item = stripe_object_to_dict(subscription)
+            metadata = item.get("metadata") or {}
+
+            if (
+                str(metadata.get("discord_user_id")) == str(discord_id)
+                and metadata.get("plan") == "vip"
+                and item.get("status") == status
+            ):
+                return True
+
+    return False
 
 
 @app.get("/")
@@ -67,6 +96,10 @@ def health():
         "status": "running"
     }
 
+
+# ============================================================
+# EXISTING SUBSCRIPTION CHECKOUT
+# ============================================================
 
 @app.get("/start")
 def start(plan: str):
@@ -83,10 +116,7 @@ def start(plan: str):
         REDIRECT_URI,
         SIGNING_SECRET
     ):
-        raise HTTPException(
-            503,
-            "Membership service is not configured"
-        )
+        raise HTTPException(503, "Membership service is not configured")
 
     state = serializer().dumps({
         "plan": plan,
@@ -111,12 +141,8 @@ async def discord_callback(code: str, state: str):
 
     try:
         data = serializer().loads(state, max_age=600)
-
     except (BadSignature, SignatureExpired, RuntimeError):
-        raise HTTPException(
-            400,
-            "Sign-in expired. Please try again."
-        )
+        raise HTTPException(400, "Sign-in expired. Please try again.")
 
     plan = data.get("plan")
 
@@ -142,34 +168,24 @@ async def discord_callback(code: str, state: str):
         )
 
         if token.status_code != 200:
-            logger.error(
-                "Discord OAuth token failed: HTTP %s",
-                token.status_code
-            )
+            logger.error("Discord OAuth token failed: HTTP %s", token.status_code)
             raise HTTPException(400, "Discord sign-in failed")
 
         access_token = token.json()["access_token"]
 
         user = await client.get(
             "https://discord.com/api/users/@me",
-            headers={
-                "Authorization": f"Bearer {access_token}"
-            }
+            headers={"Authorization": f"Bearer {access_token}"}
         )
 
         if user.status_code != 200:
-            raise HTTPException(
-                400,
-                "Could not verify Discord account"
-            )
+            raise HTTPException(400, "Could not verify Discord account")
 
         discord_id = str(user.json()["id"])
 
         member = await client.get(
             f"https://discord.com/api/v10/guilds/{GUILD_ID}/members/{discord_id}",
-            headers={
-                "Authorization": f"Bot {BOT_TOKEN}"
-            }
+            headers={"Authorization": f"Bot {BOT_TOKEN}"}
         )
 
         if member.status_code == 404:
@@ -179,21 +195,12 @@ async def discord_callback(code: str, state: str):
             )
 
         if member.status_code != 200:
-            raise HTTPException(
-                502,
-                "Could not verify server membership"
-            )
+            raise HTTPException(502, "Could not verify server membership")
 
     try:
-
         checkout = stripe.checkout.Session.create(
             mode="subscription",
-            line_items=[
-                {
-                    "price": price,
-                    "quantity": 1
-                }
-            ],
+            line_items=[{"price": price, "quantity": 1}],
             success_url=os.getenv("CHECKOUT_SUCCESS_URL"),
             cancel_url=os.getenv("CHECKOUT_CANCEL_URL"),
             client_reference_id=discord_id,
@@ -213,139 +220,95 @@ async def discord_callback(code: str, state: str):
 
     except Exception:
         logger.exception("Stripe checkout creation failed")
-        raise HTTPException(
-            502,
-            "Could not create checkout session"
-        )
+        raise HTTPException(502, "Could not create checkout session")
 
-    return RedirectResponse(
-        checkout.url,
-        status_code=303
-    )
+    return RedirectResponse(checkout.url, status_code=303)
 
+
+# ============================================================
+# DISCORD ROLE AUTOMATION
+# ============================================================
 
 async def change_role(user_id, role_id, add):
 
     if not configured(BOT_TOKEN, GUILD_ID, role_id):
-        raise RuntimeError(
-            "Discord role settings are incomplete"
-        )
+        raise RuntimeError("Discord role settings are incomplete")
 
     url = (
         f"https://discord.com/api/v10/guilds/{GUILD_ID}"
         f"/members/{user_id}/roles/{role_id}"
     )
 
-    headers = {
-        "Authorization": f"Bot {BOT_TOKEN}"
-    }
+    headers = {"Authorization": f"Bot {BOT_TOKEN}"}
 
     async with httpx.AsyncClient(timeout=20) as client:
 
         if add:
-            response = await client.put(
-                url,
-                headers=headers
-            )
+            response = await client.put(url, headers=headers)
         else:
-            response = await client.delete(
-                url,
-                headers=headers
-            )
+            response = await client.delete(url, headers=headers)
 
     if response.status_code != 204:
         logger.error(
-            "Discord role update failed. "
-            "User=%s Role=%s Add=%s HTTP=%s Response=%s",
-            user_id,
-            role_id,
-            add,
-            response.status_code,
-            response.text[:1000]
+            "Discord role update failed. User=%s Role=%s Add=%s HTTP=%s",
+            user_id, role_id, add, response.status_code
         )
-
         raise RuntimeError(
             f"Discord role update failed: HTTP {response.status_code}"
         )
 
     logger.info(
-        "Discord role updated successfully. User=%s Role=%s Add=%s",
-        user_id,
-        role_id,
-        add
+        "Discord role updated. User=%s Role=%s Add=%s",
+        user_id, role_id, add
     )
 
 
 async def sync_roles(user_id, plan):
 
     if plan == "vip":
-
         await change_role(user_id, VIP_ROLE, True)
-
         if MEMBER_ROLE:
             await change_role(user_id, MEMBER_ROLE, False)
 
     elif plan == "discord":
-
         await change_role(user_id, MEMBER_ROLE, True)
-
         if VIP_ROLE:
             await change_role(user_id, VIP_ROLE, False)
 
     else:
-
         if MEMBER_ROLE:
             await change_role(user_id, MEMBER_ROLE, False)
-
         if VIP_ROLE:
             await change_role(user_id, VIP_ROLE, False)
 
 
+# ============================================================
+# STRIPE WEBHOOK
+# ============================================================
+
 @app.post("/stripe/webhook")
 async def stripe_webhook(request: Request):
 
-    if not configured(
-        STRIPE_SECRET_KEY,
-        STRIPE_WEBHOOK_SECRET
-    ):
-        raise HTTPException(
-            503,
-            "Stripe webhook is not configured"
-        )
+    if not configured(STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET):
+        raise HTTPException(503, "Stripe webhook is not configured")
 
     payload = await request.body()
     signature = request.headers.get("stripe-signature")
 
     try:
-
         event = stripe.Webhook.construct_event(
             payload,
             signature,
             STRIPE_WEBHOOK_SECRET
         )
-
     except Exception:
-        logger.exception(
-            "Stripe webhook signature verification failed"
-        )
-        raise HTTPException(
-            400,
-            "Invalid Stripe signature"
-        )
+        logger.exception("Stripe webhook signature verification failed")
+        raise HTTPException(400, "Invalid Stripe signature")
 
     event_type = event["type"]
+    obj = stripe_object_to_dict(event["data"]["object"])
 
-    # IMPORTANT FIX:
-    # Stripe returns a Subscription object here.
-    # Convert it before using dictionary methods.
-    obj = stripe_object_to_dict(
-        event["data"]["object"]
-    )
-
-    logger.info(
-        "Stripe webhook received: %s",
-        event_type
-    )
+    logger.info("Stripe webhook received: %s", event_type)
 
     try:
 
@@ -355,49 +318,31 @@ async def stripe_webhook(request: Request):
         ):
 
             metadata = obj.get("metadata") or {}
-
             user_id = metadata.get("discord_user_id")
             plan = metadata.get("plan")
             status = obj.get("status")
 
             logger.info(
                 "Subscription event: user=%s plan=%s status=%s",
-                user_id,
-                plan,
-                status
+                user_id, plan, status
             )
 
             if not user_id or plan not in ("discord", "vip"):
-
-                logger.error(
-                    "Subscription metadata missing or invalid. "
-                    "Subscription=%s Metadata=%s",
-                    obj.get("id"),
-                    metadata
-                )
-
+                logger.error("Subscription metadata missing or invalid")
                 return JSONResponse({
                     "received": True,
                     "warning": "Missing or invalid subscription metadata"
                 })
 
             if status in ("active", "trialing"):
-
-                await sync_roles(
-                    str(user_id),
-                    plan
-                )
+                await sync_roles(str(user_id), plan)
 
             elif status in (
                 "canceled",
                 "unpaid",
                 "incomplete_expired"
             ):
-
-                await sync_roles(
-                    str(user_id),
-                    None
-                )
+                await sync_roles(str(user_id), None)
 
         elif event_type == "customer.subscription.deleted":
 
@@ -405,40 +350,185 @@ async def stripe_webhook(request: Request):
             user_id = metadata.get("discord_user_id")
 
             if user_id:
-
-                logger.info(
-                    "Removing paid roles for user %s",
-                    user_id
-                )
-
-                await sync_roles(
-                    str(user_id),
-                    None
-                )
-
+                await sync_roles(str(user_id), None)
             else:
+                logger.error("Deleted subscription missing Discord user ID")
 
-                logger.error(
-                    "Deleted subscription missing Discord user ID. "
-                    "Subscription=%s",
-                    obj.get("id")
-                )
-
-        # Failed invoices do not immediately remove access.
-        # Stripe may retry the payment.
+        # Failed invoices do not immediately remove roles.
 
     except Exception:
+        logger.exception("Membership webhook processing failed")
+        raise HTTPException(500, "Membership update failed; Stripe can retry")
 
-        logger.exception(
-            "Membership webhook processing failed. Event=%s",
-            event_type
-        )
+    return JSONResponse({"received": True})
 
-        raise HTTPException(
-            500,
-            "Membership update failed; Stripe can retry"
-        )
 
-    return JSONResponse({
-        "received": True
+# ============================================================
+# NEW: VIP SCREENER DISCORD LOGIN
+# ============================================================
+
+@app.get("/screener/start")
+def screener_start():
+
+    if not configured(
+        CLIENT_ID,
+        CLIENT_SECRET,
+        SCREENER_REDIRECT_URI,
+        SCREENER_APP_URL,
+        SIGNING_SECRET
+    ):
+        raise HTTPException(503, "Screener login is not configured")
+
+    state = serializer().dumps({
+        "purpose": "screener",
+        "nonce": secrets.token_urlsafe(24)
     })
+
+    params = {
+        "client_id": CLIENT_ID,
+        "redirect_uri": SCREENER_REDIRECT_URI,
+        "response_type": "code",
+        "scope": "identify",
+        "state": state
+    }
+
+    return RedirectResponse(
+        "https://discord.com/oauth2/authorize?" + urlencode(params)
+    )
+
+
+@app.get("/screener/callback")
+async def screener_callback(code: str, state: str):
+
+    if not configured(
+        CLIENT_ID,
+        CLIENT_SECRET,
+        SCREENER_REDIRECT_URI,
+        SCREENER_APP_URL,
+        BOT_TOKEN,
+        GUILD_ID,
+        STRIPE_SECRET_KEY,
+        SIGNING_SECRET
+    ):
+        raise HTTPException(503, "Screener login is not configured")
+
+    try:
+        state_data = serializer().loads(state, max_age=600)
+
+        if state_data.get("purpose") != "screener":
+            raise ValueError("Invalid login purpose")
+
+    except Exception:
+        raise HTTPException(400, "Sign-in expired. Please try again.")
+
+    async with httpx.AsyncClient(timeout=20) as client:
+
+        token_response = await client.post(
+            "https://discord.com/api/oauth2/token",
+            data={
+                "client_id": CLIENT_ID,
+                "client_secret": CLIENT_SECRET,
+                "grant_type": "authorization_code",
+                "code": code,
+                "redirect_uri": SCREENER_REDIRECT_URI
+            },
+            headers={
+                "Content-Type": "application/x-www-form-urlencoded"
+            }
+        )
+
+        if token_response.status_code != 200:
+            logger.error(
+                "Screener Discord OAuth failed: HTTP %s",
+                token_response.status_code
+            )
+            raise HTTPException(400, "Discord sign-in failed")
+
+        access_token = token_response.json().get("access_token")
+
+        user_response = await client.get(
+            "https://discord.com/api/users/@me",
+            headers={"Authorization": f"Bearer {access_token}"}
+        )
+
+        if user_response.status_code != 200:
+            raise HTTPException(400, "Could not verify Discord account")
+
+        discord_id = str(user_response.json().get("id", ""))
+
+        guild_response = await client.get(
+            f"https://discord.com/api/v10/guilds/{GUILD_ID}/members/{discord_id}",
+            headers={"Authorization": f"Bot {BOT_TOKEN}"}
+        )
+
+        if guild_response.status_code == 404:
+            raise HTTPException(
+                403,
+                "Join the Snowman Shark Discord server before signing in."
+            )
+
+        if guild_response.status_code != 200:
+            raise HTTPException(502, "Could not verify Discord server membership")
+
+    try:
+        has_access = screener_has_vip_access(discord_id)
+
+    except Exception:
+        logger.exception("Stripe VIP entitlement check failed")
+        raise HTTPException(
+            502,
+            "Could not verify VIP subscription. Please try again."
+        )
+
+    if not has_access:
+        raise HTTPException(
+            403,
+            "Screener access requires an active or trialing $29.99 VIP subscription."
+        )
+
+    session_token = screener_serializer().dumps({
+        "discord_id": discord_id,
+        "plan": "vip"
+    })
+
+    return RedirectResponse(
+        SCREENER_APP_URL + "?" + urlencode({"vip_token": session_token}),
+        status_code=303
+    )
+
+
+@app.post("/screener/verify")
+async def screener_verify(request: Request):
+
+    try:
+        body = await request.json()
+        token = body.get("token", "")
+
+        session_data = screener_serializer().loads(
+            token,
+            max_age=43200
+        )
+
+        discord_id = str(session_data.get("discord_id", ""))
+
+        if not discord_id or session_data.get("plan") != "vip":
+            return JSONResponse({"valid": False}, status_code=401)
+
+        # Check Stripe again so canceled or expired VIP access is denied.
+        if not screener_has_vip_access(discord_id):
+            return JSONResponse({"valid": False}, status_code=403)
+
+        return JSONResponse({
+            "valid": True,
+            "plan": "vip"
+        })
+
+    except (BadSignature, SignatureExpired):
+        return JSONResponse({"valid": False}, status_code=401)
+
+    except Exception:
+        logger.exception("Screener session verification failed")
+        return JSONResponse(
+            {"valid": False, "error": "Verification unavailable"},
+            status_code=503
+        )
