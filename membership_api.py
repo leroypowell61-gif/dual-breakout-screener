@@ -139,6 +139,7 @@ async def discord_callback(code: str, state: str):
                 "plan": plan
             },
             subscription_data={
+                "trial_period_days": 7,
                 "metadata": {
                     "discord_user_id": discord_id,
                     "plan": plan
