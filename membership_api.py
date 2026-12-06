@@ -36,6 +36,7 @@ if STRIPE_SECRET_KEY:
 def serializer():
     if not SIGNING_SECRET:
         raise RuntimeError("Missing APP_SIGNING_SECRET")
+
     return URLSafeTimedSerializer(
         SIGNING_SECRET,
         salt="discord-oauth"
@@ -44,6 +45,19 @@ def serializer():
 
 def configured(*values):
     return all(values)
+
+
+def stripe_object_to_dict(obj):
+    """Convert Stripe API objects into ordinary Python dictionaries."""
+    if isinstance(obj, dict):
+        return obj
+
+    if hasattr(obj, "to_dict"):
+        return obj.to_dict()
+
+    raise TypeError(
+        f"Unexpected Stripe object type: {type(obj).__name__}"
+    )
 
 
 @app.get("/")
@@ -56,6 +70,7 @@ def health():
 
 @app.get("/start")
 def start(plan: str):
+
     if plan not in ("discord", "vip"):
         raise HTTPException(400, "Invalid membership plan")
 
@@ -68,7 +83,10 @@ def start(plan: str):
         REDIRECT_URI,
         SIGNING_SECRET
     ):
-        raise HTTPException(503, "Membership service is not configured")
+        raise HTTPException(
+            503,
+            "Membership service is not configured"
+        )
 
     state = serializer().dumps({
         "plan": plan,
@@ -90,8 +108,10 @@ def start(plan: str):
 
 @app.get("/discord/callback")
 async def discord_callback(code: str, state: str):
+
     try:
         data = serializer().loads(state, max_age=600)
+
     except (BadSignature, SignatureExpired, RuntimeError):
         raise HTTPException(
             400,
@@ -165,6 +185,7 @@ async def discord_callback(code: str, state: str):
             )
 
     try:
+
         checkout = stripe.checkout.Session.create(
             mode="subscription",
             line_items=[
@@ -259,49 +280,25 @@ async def sync_roles(user_id, plan):
 
     if plan == "vip":
 
-        await change_role(
-            user_id,
-            VIP_ROLE,
-            True
-        )
+        await change_role(user_id, VIP_ROLE, True)
 
         if MEMBER_ROLE:
-            await change_role(
-                user_id,
-                MEMBER_ROLE,
-                False
-            )
+            await change_role(user_id, MEMBER_ROLE, False)
 
     elif plan == "discord":
 
-        await change_role(
-            user_id,
-            MEMBER_ROLE,
-            True
-        )
+        await change_role(user_id, MEMBER_ROLE, True)
 
         if VIP_ROLE:
-            await change_role(
-                user_id,
-                VIP_ROLE,
-                False
-            )
+            await change_role(user_id, VIP_ROLE, False)
 
     else:
 
         if MEMBER_ROLE:
-            await change_role(
-                user_id,
-                MEMBER_ROLE,
-                False
-            )
+            await change_role(user_id, MEMBER_ROLE, False)
 
         if VIP_ROLE:
-            await change_role(
-                user_id,
-                VIP_ROLE,
-                False
-            )
+            await change_role(user_id, VIP_ROLE, False)
 
 
 @app.post("/stripe/webhook")
@@ -320,6 +317,7 @@ async def stripe_webhook(request: Request):
     signature = request.headers.get("stripe-signature")
 
     try:
+
         event = stripe.Webhook.construct_event(
             payload,
             signature,
@@ -327,14 +325,22 @@ async def stripe_webhook(request: Request):
         )
 
     except Exception:
-        logger.exception("Stripe webhook signature verification failed")
+        logger.exception(
+            "Stripe webhook signature verification failed"
+        )
         raise HTTPException(
             400,
             "Invalid Stripe signature"
         )
 
     event_type = event["type"]
-    obj = event["data"]["object"]
+
+    # IMPORTANT FIX:
+    # Stripe returns a Subscription object here.
+    # Convert it before using dictionary methods.
+    obj = stripe_object_to_dict(
+        event["data"]["object"]
+    )
 
     logger.info(
         "Stripe webhook received: %s",
@@ -348,7 +354,7 @@ async def stripe_webhook(request: Request):
             "customer.subscription.updated"
         ):
 
-            metadata = obj.get("metadata", {}) or {}
+            metadata = obj.get("metadata") or {}
 
             user_id = metadata.get("discord_user_id")
             plan = metadata.get("plan")
@@ -362,11 +368,14 @@ async def stripe_webhook(request: Request):
             )
 
             if not user_id or plan not in ("discord", "vip"):
+
                 logger.error(
                     "Subscription metadata missing or invalid. "
-                    "Subscription=%s",
-                    obj.get("id")
+                    "Subscription=%s Metadata=%s",
+                    obj.get("id"),
+                    metadata
                 )
+
                 return JSONResponse({
                     "received": True,
                     "warning": "Missing or invalid subscription metadata"
@@ -392,10 +401,11 @@ async def stripe_webhook(request: Request):
 
         elif event_type == "customer.subscription.deleted":
 
-            metadata = obj.get("metadata", {}) or {}
+            metadata = obj.get("metadata") or {}
             user_id = metadata.get("discord_user_id")
 
             if user_id:
+
                 logger.info(
                     "Removing paid roles for user %s",
                     user_id
@@ -407,14 +417,18 @@ async def stripe_webhook(request: Request):
                 )
 
             else:
+
                 logger.error(
-                    "Deleted subscription missing Discord user ID"
+                    "Deleted subscription missing Discord user ID. "
+                    "Subscription=%s",
+                    obj.get("id")
                 )
 
         # Failed invoices do not immediately remove access.
         # Stripe may retry the payment.
 
     except Exception:
+
         logger.exception(
             "Membership webhook processing failed. Event=%s",
             event_type
