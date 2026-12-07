@@ -6,4 +6,3 @@ pandas
 
 numpy
 streamlit-autorefresh
-httpx
