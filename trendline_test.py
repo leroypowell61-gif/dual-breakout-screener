@@ -1,20 +1,31 @@
 import hmac
+import time
+
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 import yfinance as yf
 
-st.set_page_config(page_title="Snowman Shark Trendline Test", page_icon="⛄", layout="wide")
-st.title("⛄🦈 Ascending / Descending Trendline Scanner — Private Test")
-st.caption("Separate owner-only test app. Your live Snowman Shark screener is not changed.")
+st.set_page_config(
+    page_title="Snowman Shark Trendline Scanner",
+    page_icon="⛄",
+    layout="wide",
+)
+st.title("⛄🦈 Ascending / Descending Trendline Scanner")
+st.caption(
+    "Private owner-only test app. This is separate from your live Snowman Shark screener."
+)
 
+# Reuse the OWNER_PASSWORD secret already used by the main app.
 OWNER_PASSWORD = str(st.secrets.get("OWNER_PASSWORD", ""))
 if "trendline_owner_ok" not in st.session_state:
     st.session_state["trendline_owner_ok"] = False
+
 if not OWNER_PASSWORD:
     st.error("OWNER_PASSWORD is missing from this app's Streamlit Secrets.")
     st.stop()
+
 if not st.session_state["trendline_owner_ok"]:
     entered = st.text_input("Owner password", type="password")
     if st.button("Unlock trendline scanner"):
@@ -25,132 +36,379 @@ if not st.session_state["trendline_owner_ok"]:
             st.error("Incorrect password.")
     st.stop()
 
+# Exact DEFAULT_STOCKS list copied from the current main app.py,
+# plus the three symbols requested: SPY, QQQ, and ^SPX.
+DEFAULT_STOCKS = (
+    "NVDA,AMD,TSLA,AAPL,MSFT,AMZN,META,GOOGL,AVGO,MU,"
+    "MRVL,ALAB,LLY,TER,LRCX,ASML,APP,GS,UNH,COST,"
+    "SPOT,DELL,TSM,AMAT,MDB,QCOM,ARM,INTC,SMCI,ORCL,"
+    "CRM,NFLX,PLTR,JPM,COIN,XOM,CRWD,CAT,BA,SNOW,"
+    "RDDT,GOOG,BRK-B,WMT,HD,LOW,TGT,MCD,SBUX,NKE,"
+    "DIS,UBER,LYFT,ABNB,BKNG,SHOP,NOW,PANW,ZS,NET,"
+    "DDOG,SNPS,CDNS,KLAC,AMKR,ON,TXN,ADI,NXPI,HON,"
+    "GE,RTX,LMT,NOC,DE,CMI,F,GM,BAC,WFC,"
+    "C,MS,BLK,V,MA,PYPL,HOOD,SCHW,PFE,MRK,"
+    "ABBV,JNJ,SPX,ISRG,AMGN,CVX,COP,SLB,TSCO,TMO"
+)
+STOCKS = list(dict.fromkeys(
+    [s.strip().upper() for s in DEFAULT_STOCKS.split(",") if s.strip()]
+    + ["SPY", "QQQ", "^SPX"]
+))
+
 with st.sidebar:
     st.subheader("Scanner settings")
-    ticker = st.text_input("Ticker", value="SPY").strip().upper()
     timeframe = st.selectbox("Timeframe", ["1HR", "2HR", "Daily"])
-    bars = st.slider("Bars to display", 60, 250, 120)
     pivot_window = st.slider("Swing confirmation bars", 2, 8, 4)
+    chart_bars = st.slider("Chart bars to display", 60, 250, 120)
+    st.caption(f"Automatic universe: {len(STOCKS)} symbols")
 
-@st.cache_data(ttl=240, show_spinner=False)
-def load_prices(symbol: str, tf: str) -> pd.DataFrame:
-    if tf == "Daily":
-        raw = yf.download(symbol, period="1y", interval="1d", auto_adjust=False, progress=False)
-    else:
-        raw = yf.download(symbol, period="60d", interval="1h", auto_adjust=False, progress=False)
+st.write(
+    f"Scanning **{len(STOCKS)} symbols** from your main screener list, "
+    "plus **SPY, QQQ, and ^SPX**."
+)
+
+
+def empty_ohlcv():
+    return pd.DataFrame(columns=["Open", "High", "Low", "Close", "Volume"])
+
+
+def extract_symbol_frame(raw, symbol):
+    """Extract one ticker from yfinance's single- or multi-ticker result."""
     if raw is None or raw.empty:
-        return pd.DataFrame()
-    if isinstance(raw.columns, pd.MultiIndex):
-        raw.columns = raw.columns.get_level_values(0)
-    needed = ["Open", "High", "Low", "Close", "Volume"]
-    if not all(col in raw.columns for col in needed):
-        return pd.DataFrame()
-    raw = raw[needed].dropna(subset=["Open", "High", "Low", "Close"]).copy()
-    if tf == "2HR":
-        raw = raw.resample("2h", label="left", closed="left").agg({
-            "Open": "first", "High": "max", "Low": "min", "Close": "last", "Volume": "sum"
-        }).dropna(subset=["Open", "High", "Low", "Close"])
-    return raw
+        return empty_ohlcv()
 
-def pivots(series: pd.Series, window: int, want_high: bool):
-    vals = series.to_numpy(dtype=float)
-    found = []
-    for i in range(window, len(vals) - window):
-        block = vals[i-window:i+window+1]
-        if want_high and vals[i] == np.nanmax(block) and np.count_nonzero(block == vals[i]) == 1:
-            found.append(i)
-        if not want_high and vals[i] == np.nanmin(block) and np.count_nonzero(block == vals[i]) == 1:
-            found.append(i)
-    return found
+    frame = None
+    if isinstance(raw.columns, pd.MultiIndex):
+        # yfinance may put ticker at either level depending on version/options.
+        for level in range(raw.columns.nlevels):
+            try:
+                if symbol in raw.columns.get_level_values(level):
+                    frame = raw.xs(symbol, axis=1, level=level, drop_level=True)
+                    break
+            except (KeyError, ValueError):
+                pass
+    else:
+        frame = raw.copy()
+
+    if frame is None or frame.empty:
+        return empty_ohlcv()
+
+    # If extraction left another MultiIndex, flatten it safely.
+    if isinstance(frame.columns, pd.MultiIndex):
+        frame.columns = frame.columns.get_level_values(0)
+
+    needed = ["Open", "High", "Low", "Close", "Volume"]
+    if not all(col in frame.columns for col in needed):
+        return empty_ohlcv()
+
+    frame = frame[needed].copy()
+    for col in needed:
+        frame[col] = pd.to_numeric(frame[col], errors="coerce")
+    frame = frame.dropna(subset=["Open", "High", "Low", "Close"])
+    return frame.sort_index()
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def download_all_prices(symbols, tf):
+    """Download in small batches to reduce the chance of Yahoo rejecting a huge request."""
+    period, interval = ("1y", "1d") if tf == "Daily" else ("60d", "1h")
+    output = {}
+    batch_size = 10
+
+    for start in range(0, len(symbols), batch_size):
+        batch = list(symbols[start:start + batch_size])
+        try:
+            raw = yf.download(
+                tickers=batch,
+                period=period,
+                interval=interval,
+                auto_adjust=False,
+                progress=False,
+                group_by="ticker",
+                threads=False,
+            )
+        except Exception:
+            raw = pd.DataFrame()
+
+        if len(batch) == 1 and raw is not None and not raw.empty:
+            output[batch[0]] = extract_symbol_frame(raw, batch[0])
+        else:
+            for symbol in batch:
+                output[symbol] = extract_symbol_frame(raw, symbol)
+
+        # Small pause between batches helps avoid hammering Yahoo Finance.
+        if start + batch_size < len(symbols):
+            time.sleep(0.15)
+
+    return output
+
+
+def apply_timeframe(frame, tf):
+    if frame.empty or tf != "2HR":
+        return frame
+    return frame.resample("2h", label="left", closed="left").agg({
+        "Open": "first",
+        "High": "max",
+        "Low": "min",
+        "Close": "last",
+        "Volume": "sum",
+    }).dropna(subset=["Open", "High", "Low", "Close"])
+
+
+def find_pivots(series, window, want_high):
+    values = series.to_numpy(dtype=float)
+    points = []
+    for i in range(window, len(values) - window):
+        section = values[i - window:i + window + 1]
+        if want_high:
+            if values[i] == np.nanmax(section) and np.count_nonzero(section == values[i]) == 1:
+                points.append(i)
+        else:
+            if values[i] == np.nanmin(section) and np.count_nonzero(section == values[i]) == 1:
+                points.append(i)
+    return points
+
 
 def projected_line(points, series, last_index):
     if len(points) < 2:
         return None
-    i1, i2 = points[-2], points[-1]
-    y1, y2 = float(series.iloc[i1]), float(series.iloc[i2])
-    slope = (y2-y1) / (i2-i1)
-    return {"value": y2 + slope * (last_index-i2), "slope": slope,
-            "x1": i1, "x2": i2, "y1": y1, "y2": y2}
+    a, b = points[-2], points[-1]
+    ya, yb = float(series.iloc[a]), float(series.iloc[b])
+    slope = (yb - ya) / max(1, b - a)
+    return {
+        "value": yb + slope * (last_index - b),
+        "slope": slope,
+        "a": a,
+        "b": b,
+        "ya": ya,
+        "yb": yb,
+    }
 
-with st.spinner(f"Loading {ticker or 'ticker'} price data..."):
-    df = load_prices(ticker, timeframe)
-if df.empty:
-    st.error(f"No Yahoo Finance data was returned for {ticker}. Check the ticker symbol.")
-    st.stop()
 
-df = df.tail(bars).copy()
-if len(df) < pivot_window * 2 + 10:
-    st.warning("Not enough bars to calculate confirmed swing points. Choose a smaller confirmation window.")
-    st.stop()
+def analyze_frame(frame, window):
+    if frame.empty or len(frame) < window * 2 + 12:
+        return None
 
-hi_points = pivots(df["High"], pivot_window, True)
-lo_points = pivots(df["Low"], pivot_window, False)
-last = len(df)-1
-last_close = float(df["Close"].iloc[-1])
-res = projected_line(hi_points, df["High"], last)
-sup = projected_line(lo_points, df["Low"], last)
+    high_points = find_pivots(frame["High"], window, True)
+    low_points = find_pivots(frame["Low"], window, False)
+    last_index = len(frame) - 1
+    resistance = projected_line(high_points, frame["High"], last_index)
+    support = projected_line(low_points, frame["Low"], last_index)
+    close = float(frame["Close"].iloc[-1])
 
-# Determine structure and whether price has closed beyond the projected trendline.
-if sup and res:
-    if sup["slope"] > 0 and res["slope"] > 0:
-        trend = "🟢 ASCENDING STRUCTURE"
-    elif sup["slope"] < 0 and res["slope"] < 0:
-        trend = "🔴 DESCENDING STRUCTURE"
+    if resistance and support:
+        if resistance["slope"] > 0 and support["slope"] > 0:
+            structure = "🟢 ASCENDING"
+        elif resistance["slope"] < 0 and support["slope"] < 0:
+            structure = "🔴 DESCENDING"
+        else:
+            structure = "🟡 MIXED / CONVERGING"
     else:
-        trend = "🟡 MIXED / CONVERGING STRUCTURE"
-else:
-    trend = "🟡 WAITING — NEED TWO CONFIRMED SWING POINTS ON EACH SIDE"
+        structure = "⚪ WAITING FOR SWING POINTS"
 
-signal = "🟡 NO CONFIRMED BREAKOUT OR BREAKDOWN"
-if res and last_close > res["value"]:
-    signal = "🟢 BULLISH BREAKOUT — CLOSE ABOVE PROJECTED RESISTANCE"
-elif sup and last_close < sup["value"]:
-    signal = "🔴 BEARISH BREAKDOWN — CLOSE BELOW PROJECTED SUPPORT"
+    if resistance and close > resistance["value"]:
+        signal = "🟢 BULLISH BREAKOUT"
+    elif support and close < support["value"]:
+        signal = "🔴 BEARISH BREAKDOWN"
+    else:
+        signal = "🟡 NO CONFIRMED BREAK"
 
-st.subheader(f"{ticker} · {timeframe} Signal Panel")
-st.info("Signals use the latest completed bar in the downloaded data. A trendline break is a technical condition, not a guaranteed trade entry.")
-st.markdown(f"### {trend}")
-st.markdown(f"### {signal}")
-c1, c2, c3, c4 = st.columns(4)
-c1.metric("Latest close", f"${last_close:,.2f}")
-c2.metric("Projected resistance", f"${res['value']:,.2f}" if res else "Not available")
-c3.metric("Projected support", f"${sup['value']:,.2f}" if sup else "Not available")
-if signal.startswith("🟢") and res:
-    entry_ref = res["value"]
-    stop_ref = sup["value"] if sup else float(df["Low"].iloc[-1])
-elif signal.startswith("🔴") and sup:
-    entry_ref = sup["value"]
-    stop_ref = res["value"] if res else float(df["High"].iloc[-1])
-else:
-    entry_ref = last_close
-    stop_ref = sup["value"] if sup else float(df["Low"].iloc[-1])
-c4.metric("Reference entry", f"${entry_ref:,.2f}")
-st.caption(f"Reference stop level: ${stop_ref:,.2f} · For planning only; wait for your own confirmation and risk rules.")
+    return {
+        "structure": structure,
+        "signal": signal,
+        "price": close,
+        "resistance": resistance,
+        "support": support,
+        "high_points": high_points,
+        "low_points": low_points,
+    }
+
+
+if st.button("🔄 Scan all symbols again"):
+    download_all_prices.clear()
+    st.rerun()
+
+with st.spinner(f"Downloading and scanning {len(STOCKS)} symbols..."):
+    price_data = download_all_prices(tuple(STOCKS), timeframe)
+
+scan_rows = []
+unavailable = []
+for symbol in STOCKS:
+    frame = apply_timeframe(price_data.get(symbol, empty_ohlcv()), timeframe)
+    result = analyze_frame(frame, pivot_window)
+    if result is None:
+        unavailable.append(symbol)
+        continue
+    scan_rows.append({
+        "Ticker": symbol,
+        "Structure": result["structure"],
+        "Trendline Signal": result["signal"],
+        "Price": round(result["price"], 2),
+    })
+
+if not scan_rows:
+    st.error(
+        "Yahoo Finance did not return enough usable data for this scan. "
+        "Wait a minute and press Scan all symbols again."
+    )
+    st.stop()
+
+scan_table = pd.DataFrame(scan_rows)
+priority = {
+    "🔴 BEARISH BREAKDOWN": 0,
+    "🟢 BULLISH BREAKOUT": 1,
+    "🔴 DESCENDING": 2,
+    "🟢 ASCENDING": 3,
+    "🟡 MIXED / CONVERGING": 4,
+    "⚪ WAITING FOR SWING POINTS": 5,
+}
+scan_table["_priority"] = scan_table["Trendline Signal"].map({
+    "🔴 BEARISH BREAKDOWN": 0,
+    "🟢 BULLISH BREAKOUT": 1,
+}).fillna(scan_table["Structure"].map(priority)).fillna(6)
+scan_table = scan_table.sort_values(
+    ["_priority", "Ticker"]
+).drop(columns=["_priority"])
+
+st.subheader(f"Scan results · {timeframe}")
+st.dataframe(scan_table, use_container_width=True, hide_index=True)
+st.caption(
+    f"Symbols with usable data: {len(scan_rows)} of {len(STOCKS)} · "
+    f"No usable data: {len(unavailable)}"
+)
+
+if unavailable:
+    with st.expander(f"Symbols with no usable data ({len(unavailable)})"):
+        st.write(", ".join(unavailable))
+
+available_symbols = [row["Ticker"] for row in scan_rows]
+default_ticker = "SPY" if "SPY" in available_symbols else available_symbols[0]
+selected_ticker = st.selectbox(
+    "Choose a scanned ticker to open its chart",
+    available_symbols,
+    index=available_symbols.index(default_ticker),
+)
+
+selected_frame = apply_timeframe(
+    price_data.get(selected_ticker, empty_ohlcv()), timeframe
+).tail(chart_bars).copy()
+chart_result = analyze_frame(selected_frame, pivot_window)
+
+if chart_result is None:
+    st.warning(f"Not enough chart history for {selected_ticker}.")
+    st.stop()
+
+st.subheader(f"{selected_ticker} · {timeframe} trendline chart")
+st.markdown(
+    f"### {chart_result['structure']}  ·  {chart_result['signal']}"
+)
+
+col1, col2, col3 = st.columns(3)
+col1.metric("Latest close", f"${chart_result['price']:,.2f}")
+resistance = chart_result["resistance"]
+support = chart_result["support"]
+col2.metric(
+    "Projected resistance",
+    f"${resistance['value']:,.2f}" if resistance else "Not available",
+)
+col3.metric(
+    "Projected support",
+    f"${support['value']:,.2f}" if support else "Not available",
+)
 
 fig = go.Figure(data=[go.Candlestick(
-    x=df.index, open=df["Open"], high=df["High"], low=df["Low"], close=df["Close"], name=ticker
+    x=selected_frame.index,
+    open=selected_frame["Open"],
+    high=selected_frame["High"],
+    low=selected_frame["Low"],
+    close=selected_frame["Close"],
+    name=selected_ticker,
+    increasing_line_width=2,
+    decreasing_line_width=2,
 )])
-for line, color, name in [(res, "#e74c3c", "Swing-high resistance"), (sup, "#2ecc71", "Swing-low support")]:
-    if line:
-        xx = [line["x1"], line["x2"], last]
-        yy = [line["y1"], line["y2"], line["value"]]
-        fig.add_trace(go.Scatter(x=[df.index[i] for i in xx], y=yy, mode="lines+markers",
-            line=dict(color=color, width=2), marker=dict(size=6), name=name))
-if hi_points:
-    fig.add_trace(go.Scatter(x=df.index[hi_points], y=df["High"].iloc[hi_points], mode="markers",
-        marker=dict(color="#f1c40f", size=8, symbol="triangle-down"), name="Confirmed swing highs"))
-if lo_points:
-    fig.add_trace(go.Scatter(x=df.index[lo_points], y=df["Low"].iloc[lo_points], mode="markers",
-        marker=dict(color="#f1c40f", size=8, symbol="triangle-up"), name="Confirmed swing lows"))
-fig.update_layout(title=f"{ticker} — {timeframe} trendline chart", xaxis_title="Date / time",
-    yaxis_title="Price", height=680, xaxis_rangeslider_visible=False,
-    legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0))
-st.plotly_chart(fig, use_container_width=True)
 
-with st.expander("How to read these signals"):
-    st.write("**Ascending:** the latest two confirmed swing lows and highs are both rising.")
-    st.write("**Descending:** the latest two confirmed swing lows and highs are both falling.")
-    st.write("**Bullish breakout:** latest close is above the projected swing-high resistance line.")
-    st.write("**Bearish breakdown:** latest close is below the projected swing-low support line.")
-    st.write("**Reference entry/stop:** informational levels derived from the trendlines, not personalized trade instructions.")
-st.caption("Prototype only. Swing points are confirmed after the selected number of bars on both sides. Validate signals before considering any trade.")
+for line, color, label in [
+    (resistance, "#e74c3c", "Swing-high resistance"),
+    (support, "#2ecc71", "Swing-low support"),
+]:
+    if line:
+        x_values = [
+            selected_frame.index[line["a"]],
+            selected_frame.index[line["b"]],
+            selected_frame.index[-1],
+        ]
+        y_values = [line["ya"], line["yb"], line["value"]]
+        fig.add_trace(go.Scatter(
+            x=x_values,
+            y=y_values,
+            mode="lines+markers",
+            line=dict(color=color, width=3),
+            marker=dict(size=7),
+            name=label,
+        ))
+
+if chart_result["high_points"]:
+    points = chart_result["high_points"]
+    fig.add_trace(go.Scatter(
+        x=selected_frame.index[points],
+        y=selected_frame["High"].iloc[points],
+        mode="markers",
+        marker=dict(color="#f1c40f", size=9, symbol="triangle-down"),
+        name="Confirmed swing highs",
+    ))
+
+if chart_result["low_points"]:
+    points = chart_result["low_points"]
+    fig.add_trace(go.Scatter(
+        x=selected_frame.index[points],
+        y=selected_frame["Low"].iloc[points],
+        mode="markers",
+        marker=dict(color="#f1c40f", size=9, symbol="triangle-up"),
+        name="Confirmed swing lows",
+    ))
+
+fig.update_layout(
+    title=f"{selected_ticker} — {timeframe} trendline chart",
+    xaxis_title="Date / time",
+    yaxis_title="Price",
+    height=720,
+    xaxis_rangeslider_visible=False,
+    xaxis=dict(type="date", showgrid=True),
+    yaxis=dict(autorange=True, fixedrange=False, showgrid=True),
+    margin=dict(l=10, r=10, t=70, b=20),
+    legend=dict(
+        orientation="h",
+        yanchor="bottom",
+        y=1.02,
+        xanchor="left",
+        x=0,
+    ),
+)
+st.plotly_chart(
+    fig,
+    use_container_width=True,
+    config={"scrollZoom": True, "displaylogo": False},
+)
+
+with st.expander("How to read the scanner"):
+    st.write(
+        "**Ascending:** the latest confirmed swing highs and lows are both rising."
+    )
+    st.write(
+        "**Descending:** the latest confirmed swing highs and lows are both falling."
+    )
+    st.write(
+        "**Bullish breakout:** the latest close is above projected swing-high resistance."
+    )
+    st.write(
+        "**Bearish breakdown:** the latest close is below projected swing-low support."
+    )
+    st.write(
+        "Swing points are confirmed only after the selected number of bars on both "
+        "sides. These are technical conditions, not guaranteed trade entries."
+    )
+
+st.caption(
+    "Private prototype only. Your main screener, its membership gate, alerts, "
+    "existing signal colors, and private 8 scanner have not been edited."
+)
