@@ -48,7 +48,7 @@ DEFAULT_STOCKS = (
     "DDOG,SNPS,CDNS,KLAC,AMKR,ON,TXN,ADI,NXPI,HON,"
     "GE,RTX,LMT,NOC,DE,CMI,F,GM,BAC,WFC,"
     "C,MS,BLK,V,MA,PYPL,HOOD,SCHW,PFE,MRK,"
-    "ABBV,JNJ,SPX,ISRG,AMGN,CVX,COP,SLB,TSCO,TMO"
+    "ABBV,JNJ,^SPX,ISRG,AMGN,CVX,COP,SLB,TSCO,TMO"
 )
 STOCKS = list(dict.fromkeys(
     [s.strip().upper() for s in DEFAULT_STOCKS.split(",") if s.strip()]
