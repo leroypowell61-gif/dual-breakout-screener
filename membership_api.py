@@ -6,7 +6,7 @@ from urllib.parse import urlencode
 import httpx
 import stripe
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import RedirectResponse, JSONResponse
+from fastapi.responses import RedirectResponse, JSONResponse, HTMLResponse
 from itsdangerous import URLSafeTimedSerializer, BadSignature, SignatureExpired
 
 logging.basicConfig(level=logging.INFO)
