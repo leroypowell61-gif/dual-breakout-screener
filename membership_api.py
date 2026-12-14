@@ -71,7 +71,7 @@ def stripe_object_to_dict(obj):
 
 
 def screener_has_vip_access(discord_id):
-    """Only active or trialing $29.99 VIP subscriptions qualify."""
+    """Only active or trialing VIP subscriptions qualify."""
     if not STRIPE_SECRET_KEY:
         raise RuntimeError("Stripe is not configured")
 
@@ -105,7 +105,7 @@ def health():
 
 
 # ============================================================
-# CUSTOMER MEMBERSHIP PAGE
+# MEMBERSHIP COMPARISON PAGE
 # ============================================================
 
 @app.get("/membership", response_class=HTMLResponse)
@@ -116,6 +116,7 @@ async def membership_page():
 <head>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Snowman Trading Community</title>
+
 <style>
 body {
     margin: 0;
@@ -125,14 +126,23 @@ body {
     font-family: Arial, sans-serif;
     text-align: center;
 }
-h1 { color: #f5c542; }
-.subtitle { color: #ccc; margin-bottom: 25px; }
+
+h1 {
+    color: #f5c542;
+}
+
+.subtitle {
+    color: #ccc;
+    margin-bottom: 25px;
+}
+
 .cards {
     display: flex;
     flex-wrap: wrap;
     justify-content: center;
     gap: 20px;
 }
+
 .card {
     background: #202c40;
     border: 2px solid #64748b;
@@ -141,17 +151,23 @@ h1 { color: #f5c542; }
     width: 290px;
     max-width: 85%;
 }
-.vip { border-color: #f5c542; }
+
+.vip {
+    border-color: #f5c542;
+}
+
 .price {
     font-size: 32px;
     color: #f5c542;
     font-weight: bold;
 }
+
 ul {
     text-align: left;
     line-height: 2;
     padding-left: 20px;
 }
+
 button {
     background: #f5c542;
     color: #101827;
@@ -163,22 +179,36 @@ button {
     width: 100%;
     cursor: pointer;
 }
-a { text-decoration: none; }
+
+a {
+    text-decoration: none;
+}
+
 .trial {
     color: #f5c542;
     font-size: 20px;
     font-weight: bold;
     margin: 30px 0;
 }
+
+.footer {
+    color: #ccc;
+    margin-top: 30px;
+}
 </style>
 </head>
+
 <body>
 
 <h1>⛄🦈 Snowman Trading Community</h1>
-<p class="subtitle">Choose the membership that's right for you!</p>
+
+<p class="subtitle">
+Choose the membership that's right for you!
+</p>
 
 <p>
-<a href="https://discord.gg/fn5w74huQ" style="color:#f5c542;">
+<a href="https://discord.gg/fn5w74huQ"
+style="color:#f5c542;">
 Join Our Discord Server First
 </a>
 </p>
@@ -186,49 +216,72 @@ Join Our Discord Server First
 <div class="cards">
 
 <div class="card">
+
 <h2>Community Membership</h2>
+
 <div class="price">$15.00</div>
 <p>Per Month</p>
+
 <ul>
 <li>Discord Community Access</li>
 <li>Trading Floor</li>
 <li>Market News & Discussions</li>
+<li>Top Analysts Alerts</li>
+<li>AI Intelligence Bots</li>
 <li>Connect with Other Traders</li>
-<li>No Premium Trading Alerts</li>
+<li>No VIP Screener Access</li>
 <li>No Screener Access</li>
 </ul>
+
 <a href="/start?plan=discord">
 <button>JOIN COMMUNITY</button>
 </a>
+
 </div>
 
+
 <div class="card vip">
+
 <h2>⭐ VIP Membership</h2>
+
 <div class="price">$29.99</div>
 <p>Per Month</p>
+
 <ul>
-<li>Everything in Community</li>
+<li>Everything Included in Community</li>
 <li>Full Snowman Shark Finder Screener</li>
 <li>Premium Trading Alerts</li>
-<li>Breakout & Breakdown Signals</li>
-<li>Exclusive VIP Trading Channels</li>
+<li>VIP Breakout & Breakdown Signals</li>
+<li>Access to Any Future Screeners Added</li>
+<li>Access to Future Analysts Added to Discord</li>
 </ul>
+
 <a href="/start?plan=vip">
 <button>JOIN VIP</button>
 </a>
+
 </div>
 
 </div>
 
 <div class="trial">
-🎉 7-DAY FREE TRIAL AVAILABLE WITH BOTH PLANS!
+🎉 7-DAY FREE TRIAL WITH BOTH PLANS!
 </div>
 
-<p>Join Discord first, sign in with Discord, and continue to secure checkout.</p>
-<p>Monthly subscription begins after your free trial unless canceled.</p>
+<p>
+Join Discord first, sign in with Discord,
+and continue to secure checkout.
+</p>
+
+<p>
+Monthly subscription begins after your free trial unless canceled.
+</p>
 
 <hr>
-<p>⛄ Snowman Trading Community 🦈</p>
+
+<div class="footer">
+⛄ Snowman Trading Community 🦈
+</div>
 
 </body>
 </html>
@@ -236,7 +289,7 @@ Join Our Discord Server First
 
 
 # ============================================================
-# EXISTING SUBSCRIPTION CHECKOUT
+# SUBSCRIPTION CHECKOUT
 # ============================================================
 
 @app.get("/start")
@@ -297,10 +350,7 @@ async def discord_callback(code: str, state: str):
         )
 
         if token.status_code != 200:
-            logger.error(
-                "Discord OAuth token failed: HTTP %s",
-                token.status_code
-            )
+            logger.error("Discord OAuth token failed: HTTP %s", token.status_code)
             raise HTTPException(400, "Discord sign-in failed")
 
         access_token = token.json()["access_token"]
