@@ -484,3 +484,126 @@ async def screener_verify(request: Request):
             {"valid": False, "error": "Verification unavailable"},
             status_code=503
         )
+        @app.get("/membership", response_class=HTMLResponse)
+async def membership_page():
+    return """
+<!DOCTYPE html>
+<html>
+<head>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Snowman Trading Community</title>
+<style>
+body {
+    margin: 0;
+    padding: 25px 15px;
+    background: #101827;
+    color: white;
+    font-family: Arial, sans-serif;
+    text-align: center;
+}
+h1 { color: #f5c542; }
+.subtitle { color: #ccc; margin-bottom: 25px; }
+.cards {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 20px;
+}
+.card {
+    background: #202c40;
+    border: 2px solid #64748b;
+    border-radius: 15px;
+    padding: 25px;
+    width: 290px;
+    max-width: 85%;
+}
+.vip { border-color: #f5c542; }
+.price {
+    font-size: 32px;
+    color: #f5c542;
+    font-weight: bold;
+}
+ul {
+    text-align: left;
+    line-height: 2;
+    padding-left: 20px;
+}
+button {
+    background: #f5c542;
+    color: #101827;
+    border: none;
+    padding: 14px 25px;
+    border-radius: 8px;
+    font-size: 16px;
+    font-weight: bold;
+    width: 100%;
+    cursor: pointer;
+}
+a { text-decoration: none; }
+.trial {
+    color: #f5c542;
+    font-size: 20px;
+    font-weight: bold;
+    margin: 30px 0;
+}
+</style>
+</head>
+<body>
+
+<h1>⛄🦈 Snowman Trading Community</h1>
+<p class="subtitle">Choose the membership that's right for you!</p>
+
+<p>
+<a href="https://discord.gg/fn5w74huQ" style="color:#f5c542;">
+Join Our Discord Server First
+</a>
+</p>
+
+<div class="cards">
+
+<div class="card">
+<h2>Community Membership</h2>
+<div class="price">$15.00</div>
+<p>Per Month</p>
+<ul>
+<li>Discord Community Access</li>
+<li>Trading Floor</li>
+<li>Market News & Discussions</li>
+<li>Connect with Other Traders</li>
+<li>No Premium Trading Alerts</li>
+<li>No Screener Access</li>
+</ul>
+<a href="/start?plan=discord">
+<button>JOIN COMMUNITY</button>
+</a>
+</div>
+
+<div class="card vip">
+<h2>⭐ VIP Membership</h2>
+<div class="price">$29.99</div>
+<p>Per Month</p>
+<ul>
+<li>Everything in Community</li>
+<li>Full Snowman Shark Finder Screener</li>
+<li>Premium Trading Alerts</li>
+<li>Breakout & Breakdown Signals</li>
+<li>Exclusive VIP Trading Channels</li>
+</ul>
+<a href="/start?plan=vip">
+<button>JOIN VIP</button>
+</a>
+</div>
+
+</div>
+
+<div class="trial">🎉 7-DAY FREE TRIAL AVAILABLE WITH BOTH PLANS!</div>
+
+<p>Join Discord first, sign in with Discord, and continue to secure checkout.</p>
+<p>Monthly subscription begins after your free trial unless canceled.</p>
+
+<hr>
+<p>⛄ Snowman Trading Community 🦈</p>
+
+</body>
+</html>
+"""
