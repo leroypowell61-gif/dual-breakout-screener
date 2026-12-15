@@ -271,7 +271,6 @@ def render_chart(symbol, timeframe, frame, window, bars):
     chart_frame = frame.tail(bars).copy()
     result = analyze_frame(chart_frame, window)
 
-    # Keep the heading and signal outside Plotly so they remain clear on mobile.
     st.markdown(f"### {symbol} · {timeframe} CHART")
     if result is None:
         st.warning(f"Not enough usable {timeframe} history for {symbol}.")
@@ -293,15 +292,45 @@ def render_chart(symbol, timeframe, frame, window, bars):
         f"${support['value']:,.2f}" if support else "Not available",
     )
 
+    # Use evenly spaced numeric positions instead of real timestamps on the
+    # horizontal axis. This removes overnight/weekend gaps that bunch candles
+    # together on phone screens. Actual timestamps remain visible in hover text
+    # and as date labels along the bottom.
+    x_positions = np.arange(len(chart_frame))
+    date_labels = [
+        pd.Timestamp(value).strftime("%b %d<br>%I:%M %p")
+        if timeframe != "Daily"
+        else pd.Timestamp(value).strftime("%b %d")
+        for value in chart_frame.index
+    ]
+    custom_dates = np.array(date_labels, dtype=object)
+
+    tick_count = min(6, len(chart_frame))
+    tick_positions = np.unique(
+        np.linspace(0, len(chart_frame) - 1, tick_count, dtype=int)
+    )
+    tick_text = [date_labels[position] for position in tick_positions]
+
     fig = go.Figure(data=[go.Candlestick(
-        x=chart_frame.index,
+        x=x_positions,
         open=chart_frame["Open"],
         high=chart_frame["High"],
         low=chart_frame["Low"],
         close=chart_frame["Close"],
+        customdata=custom_dates,
         name=f"{symbol} {timeframe}",
-        increasing_line_width=3,
-        decreasing_line_width=3,
+        increasing_line_color="#20c878",
+        decreasing_line_color="#ff6268",
+        increasing_line_width=2,
+        decreasing_line_width=2,
+        whiskerwidth=0.8,
+        hovertemplate=(
+            "%{customdata}<br>"
+            "Open: %{open:.2f}<br>"
+            "High: %{high:.2f}<br>"
+            "Low: %{low:.2f}<br>"
+            "Close: %{close:.2f}<extra></extra>"
+        ),
     )])
 
     for line, color, label in [
@@ -309,46 +338,43 @@ def render_chart(symbol, timeframe, frame, window, bars):
         (support, "#2ecc71", "Support"),
     ]:
         if line:
-            x_values = [
-                chart_frame.index[line["a"]],
-                chart_frame.index[line["b"]],
-                chart_frame.index[-1],
-            ]
+            x_values = [line["a"], line["b"], len(chart_frame) - 1]
             y_values = [line["ya"], line["yb"], line["value"]]
-
             fig.add_trace(go.Scatter(
                 x=x_values,
                 y=y_values,
                 mode="lines+markers",
-                line=dict(color=color, width=4),
+                line=dict(color=color, width=3),
                 marker=dict(size=7),
                 name=label,
+                hovertemplate=f"{label}: $%{{y:,.2f}}<extra></extra>",
             ))
 
     if result["high_points"]:
         points = result["high_points"]
         fig.add_trace(go.Scatter(
-            x=chart_frame.index[points],
+            x=points,
             y=chart_frame["High"].iloc[points],
             mode="markers",
             marker=dict(color="#f1c40f", size=9, symbol="triangle-down"),
             name="Swing highs",
+            hovertemplate="Swing high: $%{y:,.2f}<extra></extra>",
         ))
 
     if result["low_points"]:
         points = result["low_points"]
         fig.add_trace(go.Scatter(
-            x=chart_frame.index[points],
+            x=points,
             y=chart_frame["Low"].iloc[points],
             mode="markers",
             marker=dict(color="#f1c40f", size=9, symbol="triangle-up"),
             name="Swing lows",
+            hovertemplate="Swing low: $%{y:,.2f}<extra></extra>",
         ))
 
-    # Label the projected line endpoints without putting a legend over the plot.
     if resistance:
         fig.add_annotation(
-            x=chart_frame.index[-1],
+            x=len(chart_frame) - 1,
             y=resistance["value"],
             text=f"Resistance ${resistance['value']:,.2f}",
             showarrow=True,
@@ -360,7 +386,7 @@ def render_chart(symbol, timeframe, frame, window, bars):
         )
     if support:
         fig.add_annotation(
-            x=chart_frame.index[-1],
+            x=len(chart_frame) - 1,
             y=support["value"],
             text=f"Support ${support['value']:,.2f}",
             showarrow=True,
@@ -373,29 +399,42 @@ def render_chart(symbol, timeframe, frame, window, bars):
 
     fig.update_layout(
         title=None,
-        height=590,
+        height=560,
         autosize=True,
         xaxis_title=None,
         yaxis_title="Price",
         xaxis_rangeslider_visible=False,
-        xaxis=dict(type="date", showgrid=True, automargin=True),
-        yaxis=dict(autorange=True, fixedrange=False, showgrid=True, automargin=True),
-        margin=dict(l=12, r=12, t=25, b=95),
+        xaxis=dict(
+            type="linear",
+            tickmode="array",
+            tickvals=tick_positions,
+            ticktext=tick_text,
+            showgrid=False,
+            automargin=True,
+            range=[-1, len(chart_frame)],
+        ),
+        yaxis=dict(
+            autorange=True,
+            fixedrange=False,
+            showgrid=True,
+            automargin=True,
+        ),
+        margin=dict(l=12, r=12, t=20, b=105),
         legend=dict(
             orientation="h",
             yanchor="top",
-            y=-0.22,
+            y=-0.24,
             xanchor="center",
             x=0.5,
             bgcolor="rgba(0,0,0,0)",
-            font=dict(size=11),
+            font=dict(size=10),
         ),
         hovermode="x unified",
     )
 
     st.plotly_chart(
         fig,
-        use_container_width=True,
+        width="stretch",
         config={
             "scrollZoom": True,
             "displaylogo": False,
