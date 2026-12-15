@@ -58,7 +58,7 @@ with st.sidebar:
     st.subheader("Scanner settings")
     scan_timeframe = st.selectbox("Scanner table timeframe", ["1HR", "2HR", "Daily"])
     pivot_window = st.slider("Swing confirmation bars", 2, 8, 4)
-    chart_bars = st.slider("Chart bars to display (each chart)", 60, 250, 120)
+    chart_bars = st.slider("Chart bars to display (each chart)", 40, 250, 70)
     st.caption(f"Automatic universe: {len(STOCKS)} symbols")
 
 st.write(
@@ -114,9 +114,7 @@ def download_price_sets(symbols):
     """
     Download hourly and daily data in small batches.
 
-    IMPORTANT: repair=False explicitly disables yfinance's optional price-repair
-    feature. The trendline scanner does not need that feature, and it can invoke
-    optional SciPy/scikit-learn packages that are not installed in this app.
+    repair=False explicitly disables yfinance's optional price-repair feature.
     """
     hourly_output = {}
     daily_output = {}
@@ -273,7 +271,8 @@ def render_chart(symbol, timeframe, frame, window, bars):
     chart_frame = frame.tail(bars).copy()
     result = analyze_frame(chart_frame, window)
 
-    st.markdown(f"### {timeframe} CHART")
+    # Keep the heading and signal outside Plotly so they remain clear on mobile.
+    st.markdown(f"### {symbol} · {timeframe} CHART")
     if result is None:
         st.warning(f"Not enough usable {timeframe} history for {symbol}.")
         return
@@ -301,13 +300,13 @@ def render_chart(symbol, timeframe, frame, window, bars):
         low=chart_frame["Low"],
         close=chart_frame["Close"],
         name=f"{symbol} {timeframe}",
-        increasing_line_width=2,
-        decreasing_line_width=2,
+        increasing_line_width=3,
+        decreasing_line_width=3,
     )])
 
     for line, color, label in [
-        (resistance, "#e74c3c", "Swing-high resistance"),
-        (support, "#2ecc71", "Swing-low support"),
+        (resistance, "#e74c3c", "Resistance"),
+        (support, "#2ecc71", "Support"),
     ]:
         if line:
             x_values = [
@@ -321,7 +320,7 @@ def render_chart(symbol, timeframe, frame, window, bars):
                 x=x_values,
                 y=y_values,
                 mode="lines+markers",
-                line=dict(color=color, width=3),
+                line=dict(color=color, width=4),
                 marker=dict(size=7),
                 name=label,
             ))
@@ -333,7 +332,7 @@ def render_chart(symbol, timeframe, frame, window, bars):
             y=chart_frame["High"].iloc[points],
             mode="markers",
             marker=dict(color="#f1c40f", size=9, symbol="triangle-down"),
-            name="Confirmed swing highs",
+            name="Swing highs",
         ))
 
     if result["low_points"]:
@@ -343,31 +342,65 @@ def render_chart(symbol, timeframe, frame, window, bars):
             y=chart_frame["Low"].iloc[points],
             mode="markers",
             marker=dict(color="#f1c40f", size=9, symbol="triangle-up"),
-            name="Confirmed swing lows",
+            name="Swing lows",
         ))
 
+    # Label the projected line endpoints without putting a legend over the plot.
+    if resistance:
+        fig.add_annotation(
+            x=chart_frame.index[-1],
+            y=resistance["value"],
+            text=f"Resistance ${resistance['value']:,.2f}",
+            showarrow=True,
+            arrowhead=2,
+            ax=-55,
+            ay=-25,
+            font=dict(size=11, color="#e74c3c"),
+            bgcolor="rgba(255,255,255,0.85)",
+        )
+    if support:
+        fig.add_annotation(
+            x=chart_frame.index[-1],
+            y=support["value"],
+            text=f"Support ${support['value']:,.2f}",
+            showarrow=True,
+            arrowhead=2,
+            ax=-55,
+            ay=25,
+            font=dict(size=11, color="#2ecc71"),
+            bgcolor="rgba(255,255,255,0.85)",
+        )
+
     fig.update_layout(
-        title=f"{symbol} — {timeframe} trendline chart",
-        xaxis_title="Date / time",
+        title=None,
+        height=590,
+        autosize=True,
+        xaxis_title=None,
         yaxis_title="Price",
-        height=520,
         xaxis_rangeslider_visible=False,
-        xaxis=dict(type="date", showgrid=True),
-        yaxis=dict(autorange=True, fixedrange=False, showgrid=True),
-        margin=dict(l=10, r=10, t=65, b=20),
+        xaxis=dict(type="date", showgrid=True, automargin=True),
+        yaxis=dict(autorange=True, fixedrange=False, showgrid=True, automargin=True),
+        margin=dict(l=12, r=12, t=25, b=95),
         legend=dict(
             orientation="h",
-            yanchor="bottom",
-            y=1.02,
-            xanchor="left",
-            x=0,
+            yanchor="top",
+            y=-0.22,
+            xanchor="center",
+            x=0.5,
+            bgcolor="rgba(0,0,0,0)",
+            font=dict(size=11),
         ),
+        hovermode="x unified",
     )
 
     st.plotly_chart(
         fig,
         use_container_width=True,
-        config={"scrollZoom": True, "displaylogo": False},
+        config={
+            "scrollZoom": True,
+            "displaylogo": False,
+            "responsive": True,
+        },
     )
 
 
