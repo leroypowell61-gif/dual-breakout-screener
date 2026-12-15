@@ -1,6 +1,5 @@
 import hmac
 import time
-from zoneinfo import ZoneInfo
 
 import numpy as np
 import pandas as pd
@@ -59,9 +58,8 @@ with st.sidebar:
     st.subheader("Scanner settings")
     scan_timeframe = st.selectbox("Scanner table timeframe", ["1HR", "2HR", "Daily"])
     pivot_window = st.slider("Swing confirmation bars", 2, 8, 4)
-    chart_bars = st.slider("Chart bars to display (each chart)", 40, 160, 70)
+    chart_bars = st.slider("Chart bars to display (each chart)", 60, 250, 120)
     st.caption(f"Automatic universe: {len(STOCKS)} symbols")
-    st.caption("Use fewer bars on a phone for easier candle reading.")
 
 st.write(
     f"Scanning **{len(STOCKS)} symbols** from your main screener list, "
@@ -69,7 +67,7 @@ st.write(
 )
 st.info(
     "Choose one ticker below to view its 1HR, 2HR, and Daily charts together. "
-    "The scanner table timeframe remains independently selectable."
+    "The scanner table timeframe remains independently selectable in the sidebar."
 )
 
 
@@ -111,51 +109,14 @@ def extract_symbol_frame(raw, symbol):
     return frame.sort_index()
 
 
-def session_date(index_value):
-    """Convert an index value to its US market-session date."""
-    ts = pd.Timestamp(index_value)
-    if ts.tzinfo is not None:
-        ts = ts.tz_convert(ZoneInfo("America/New_York"))
-    return ts.date()
-
-
-def reconcile_daily_with_hourly(daily, hourly):
-    """
-    Yahoo's daily candle can occasionally lag or disagree with its hourly feed.
-    Rebuild matching daily-session OHLCV from the hourly bars so the latest
-    Daily close agrees with the latest completed hourly session data.
-    """
-    if daily.empty or hourly.empty:
-        return daily
-
-    result = daily.copy()
-    hourly_by_date = {}
-    for date_key, group in hourly.groupby(
-        [session_date(idx) for idx in hourly.index]
-    ):
-        group = group.sort_index()
-        hourly_by_date[date_key] = {
-            "Open": float(group["Open"].iloc[0]),
-            "High": float(group["High"].max()),
-            "Low": float(group["Low"].min()),
-            "Close": float(group["Close"].iloc[-1]),
-            "Volume": float(group["Volume"].sum()),
-        }
-
-    for idx in result.index:
-        values = hourly_by_date.get(session_date(idx))
-        if values:
-            for col, value in values.items():
-                result.loc[idx, col] = value
-
-    return result.sort_index()
-
-
-@st.cache_data(ttl=120, show_spinner=False)
+@st.cache_data(ttl=300, show_spinner=False)
 def download_price_sets(symbols):
     """
-    Download hourly and daily prices in small batches.
-    Daily bars are reconciled against same-session hourly OHLCV where available.
+    Download hourly and daily data in small batches.
+
+    IMPORTANT: repair=False explicitly disables yfinance's optional price-repair
+    feature. The trendline scanner does not need that feature, and it can invoke
+    optional SciPy/scikit-learn packages that are not installed in this app.
     """
     hourly_output = {}
     daily_output = {}
@@ -170,8 +131,7 @@ def download_price_sets(symbols):
                 period="60d",
                 interval="1h",
                 auto_adjust=False,
-                repair=True,
-                prepost=False,
+                repair=False,
                 progress=False,
                 group_by="ticker",
                 threads=False,
@@ -188,8 +148,7 @@ def download_price_sets(symbols):
                 period="1y",
                 interval="1d",
                 auto_adjust=False,
-                repair=True,
-                prepost=False,
+                repair=False,
                 progress=False,
                 group_by="ticker",
                 threads=False,
@@ -199,9 +158,6 @@ def download_price_sets(symbols):
 
         for symbol in batch:
             daily_output[symbol] = extract_symbol_frame(raw_daily, symbol)
-            daily_output[symbol] = reconcile_daily_with_hourly(
-                daily_output[symbol], hourly_output[symbol]
-            )
 
         if start + batch_size < len(symbols):
             time.sleep(0.2)
@@ -232,10 +188,16 @@ def find_pivots(series, window, want_high):
             continue
 
         if want_high:
-            if values[i] == np.max(section) and np.count_nonzero(section == values[i]) == 1:
+            if (
+                values[i] == np.max(section)
+                and np.count_nonzero(section == values[i]) == 1
+            ):
                 points.append(i)
         else:
-            if values[i] == np.min(section) and np.count_nonzero(section == values[i]) == 1:
+            if (
+                values[i] == np.min(section)
+                and np.count_nonzero(section == values[i]) == 1
+            ):
                 points.append(i)
 
     return points
@@ -317,9 +279,6 @@ def render_chart(symbol, timeframe, frame, window, bars):
         return
 
     st.markdown(f"**{result['structure']}**  ·  **{result['signal']}**")
-    st.caption(
-        f"Last candle: {pd.Timestamp(chart_frame.index[-1]).strftime('%b %d, %Y %I:%M %p')}"
-    )
 
     resistance = result["resistance"]
     support = result["support"]
@@ -342,14 +301,13 @@ def render_chart(symbol, timeframe, frame, window, bars):
         low=chart_frame["Low"],
         close=chart_frame["Close"],
         name=f"{symbol} {timeframe}",
-        increasing_line=dict(color="#16a34a", width=2),
-        decreasing_line=dict(color="#dc2626", width=2),
-        whiskerwidth=0.8,
+        increasing_line_width=2,
+        decreasing_line_width=2,
     )])
 
     for line, color, label in [
-        (resistance, "#ef4444", "Resistance"),
-        (support, "#16a34a", "Support"),
+        (resistance, "#e74c3c", "Swing-high resistance"),
+        (support, "#2ecc71", "Swing-low support"),
     ]:
         if line:
             x_values = [
@@ -358,12 +316,13 @@ def render_chart(symbol, timeframe, frame, window, bars):
                 chart_frame.index[-1],
             ]
             y_values = [line["ya"], line["yb"], line["value"]]
+
             fig.add_trace(go.Scatter(
                 x=x_values,
                 y=y_values,
                 mode="lines+markers",
-                line=dict(color=color, width=4),
-                marker=dict(size=8),
+                line=dict(color=color, width=3),
+                marker=dict(size=7),
                 name=label,
             ))
 
@@ -373,8 +332,8 @@ def render_chart(symbol, timeframe, frame, window, bars):
             x=chart_frame.index[points],
             y=chart_frame["High"].iloc[points],
             mode="markers",
-            marker=dict(color="#eab308", size=9, symbol="triangle-down"),
-            name="Swing highs",
+            marker=dict(color="#f1c40f", size=9, symbol="triangle-down"),
+            name="Confirmed swing highs",
         ))
 
     if result["low_points"]:
@@ -383,64 +342,51 @@ def render_chart(symbol, timeframe, frame, window, bars):
             x=chart_frame.index[points],
             y=chart_frame["Low"].iloc[points],
             mode="markers",
-            marker=dict(color="#eab308", size=9, symbol="triangle-up"),
-            name="Swing lows",
+            marker=dict(color="#f1c40f", size=9, symbol="triangle-up"),
+            name="Confirmed swing lows",
         ))
 
-    if result["signal"] == "🟢 BULLISH BREAKOUT" and resistance:
-        fig.add_annotation(
-            x=chart_frame.index[-1], y=result["price"],
-            text="BULLISH BREAKOUT",
-            showarrow=True, arrowhead=2, ax=-55, ay=-45,
-            bgcolor="#166534", font=dict(color="white", size=12),
-        )
-    elif result["signal"] == "🔴 BEARISH BREAKDOWN" and support:
-        fig.add_annotation(
-            x=chart_frame.index[-1], y=result["price"],
-            text="BEARISH BREAKDOWN",
-            showarrow=True, arrowhead=2, ax=-55, ay=45,
-            bgcolor="#991b1b", font=dict(color="white", size=12),
-        )
-
     fig.update_layout(
-        title=dict(text=f"{symbol} — {timeframe}", x=0.02),
+        title=f"{symbol} — {timeframe} trendline chart",
+        xaxis_title="Date / time",
         yaxis_title="Price",
-        height=620,
+        height=520,
         xaxis_rangeslider_visible=False,
-        xaxis=dict(type="date", showgrid=True, fixedrange=False),
+        xaxis=dict(type="date", showgrid=True),
         yaxis=dict(autorange=True, fixedrange=False, showgrid=True),
-        margin=dict(l=8, r=8, t=55, b=25),
-        showlegend=False,
-        dragmode="pan",
+        margin=dict(l=10, r=10, t=65, b=20),
+        legend=dict(
+            orientation="h",
+            yanchor="bottom",
+            y=1.02,
+            xanchor="left",
+            x=0,
+        ),
     )
-    fig.update_xaxes(showspikes=True, spikemode="across", spikesnap="cursor")
-    fig.update_yaxes(tickformat="$.2f")
 
     st.plotly_chart(
         fig,
         use_container_width=True,
-        config={
-            "scrollZoom": True,
-            "displaylogo": False,
-            "responsive": True,
-            "modeBarButtonsToRemove": ["lasso2d", "select2d"],
-        },
+        config={"scrollZoom": True, "displaylogo": False},
     )
-    st.caption("Green line = projected support · Red line = projected resistance · Yellow markers = confirmed swing points")
 
 
 if st.button("🔄 Scan all symbols again"):
     download_price_sets.clear()
     st.rerun()
 
-with st.spinner(f"Downloading hourly and daily prices for {len(STOCKS)} symbols..."):
+with st.spinner(
+    f"Downloading hourly and daily prices for {len(STOCKS)} symbols..."
+):
     hourly_data, daily_data = download_price_sets(tuple(STOCKS))
 
 scan_rows = []
 unavailable = []
 
 for symbol in STOCKS:
-    frame = build_timeframe_frame(symbol, scan_timeframe, hourly_data, daily_data)
+    frame = build_timeframe_frame(
+        symbol, scan_timeframe, hourly_data, daily_data
+    )
     result = analyze_frame(frame, pivot_window)
 
     if result is None:
@@ -457,11 +403,13 @@ for symbol in STOCKS:
 if not scan_rows:
     st.error(
         "Yahoo Finance did not return enough usable data for this scan. "
-        "Wait a minute and press Scan all symbols again."
+        "Yahoo may be temporarily rate-limiting requests. Wait a minute "
+        "and press Scan all symbols again."
     )
     st.stop()
 
 scan_table = pd.DataFrame(scan_rows)
+
 priority = {
     "🔴 BEARISH BREAKDOWN": 0,
     "🟢 BULLISH BREAKOUT": 1,
@@ -470,11 +418,15 @@ priority = {
     "🟡 MIXED / CONVERGING": 4,
     "⚪ WAITING FOR SWING POINTS": 5,
 }
+
 scan_table["_priority"] = scan_table["Trendline Signal"].map({
     "🔴 BEARISH BREAKDOWN": 0,
     "🟢 BULLISH BREAKOUT": 1,
 }).fillna(scan_table["Structure"].map(priority)).fillna(6)
-scan_table = scan_table.sort_values(["_priority", "Ticker"]).drop(columns=["_priority"])
+
+scan_table = scan_table.sort_values(
+    ["_priority", "Ticker"]
+).drop(columns=["_priority"])
 
 st.subheader(f"Scanner results · {scan_timeframe}")
 st.dataframe(scan_table, use_container_width=True, hide_index=True)
@@ -489,6 +441,7 @@ if unavailable:
 
 available_symbols = [row["Ticker"] for row in scan_rows]
 default_ticker = "SPY" if "SPY" in available_symbols else available_symbols[0]
+
 selected_ticker = st.selectbox(
     "Choose a ticker — all three charts will update together",
     available_symbols,
@@ -499,23 +452,38 @@ st.divider()
 st.header(f"📊 {selected_ticker} — ALL THREE TIMEFRAMES")
 
 for timeframe in ["1HR", "2HR", "Daily"]:
-    frame = build_timeframe_frame(selected_ticker, timeframe, hourly_data, daily_data)
-    render_chart(selected_ticker, timeframe, frame, pivot_window, chart_bars)
+    frame = build_timeframe_frame(
+        selected_ticker, timeframe, hourly_data, daily_data
+    )
+    render_chart(
+        selected_ticker,
+        timeframe,
+        frame,
+        pivot_window,
+        chart_bars,
+    )
     st.divider()
 
 with st.expander("How to read the scanner"):
-    st.write("**Ascending:** the latest confirmed swing highs and swing lows are both rising.")
-    st.write("**Descending:** the latest confirmed swing highs and swing lows are both falling.")
-    st.write("**Bullish breakout:** the latest close is above projected swing-high resistance.")
-    st.write("**Bearish breakdown:** the latest close is below projected swing-low support.")
+    st.write(
+        "**Ascending:** the latest confirmed swing highs and swing lows are both rising."
+    )
+    st.write(
+        "**Descending:** the latest confirmed swing highs and swing lows are both falling."
+    )
+    st.write(
+        "**Bullish breakout:** the latest close is above projected swing-high resistance."
+    )
+    st.write(
+        "**Bearish breakdown:** the latest close is below projected swing-low support."
+    )
     st.write(
         "Swing points are confirmed only after the selected number of bars on both "
         "sides. These are technical conditions, not guaranteed trade entries."
     )
     st.write(
-        "**Timeframes:** 1HR uses hourly candles; 2HR combines hourly candles; "
-        "Daily uses daily candles, with same-session hourly OHLCV used to correct "
-        "a mismatched daily candle when hourly data is available."
+        "**Timeframes:** 1HR uses hourly candles; 2HR is built by combining hourly "
+        "candles; Daily uses daily candles. Each chart calculates its own trendlines."
     )
 
 st.caption(
