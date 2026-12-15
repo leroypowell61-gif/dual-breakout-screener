@@ -254,6 +254,20 @@ def analyze_frame(frame, window):
     if support:
         previous_support = support["yb"] + support["slope"] * ((last_index - 1) - support["b"])
 
+    # ATR(14) provides a volatility-based reference for risk and targets.
+    previous_close_series = frame["Close"].shift(1)
+    true_range = pd.concat(
+        [
+            frame["High"] - frame["Low"],
+            (frame["High"] - previous_close_series).abs(),
+            (frame["Low"] - previous_close_series).abs(),
+        ],
+        axis=1,
+    ).max(axis=1)
+    atr = float(true_range.rolling(14).mean().iloc[-1])
+    if not np.isfinite(atr) or atr <= 0:
+        atr = 0.0
+
     volume = pd.to_numeric(frame["Volume"], errors="coerce").fillna(0)
     prior_volume = volume.iloc[-21:-1]
     average_volume = float(prior_volume.mean()) if len(prior_volume) else 0.0
@@ -342,11 +356,47 @@ def analyze_frame(frame, window):
                 signal = "🟠 APPROACHING " + nearest.upper()
                 setup_detail = f"Price is within 0.5% of projected {nearest}. Wait for a candle close through the line."
 
+    # Match the main screener's trade-planning math exactly:
+    # entry = latest signal candle close; stop = 1 ATR; targets = 1 ATR / 2 ATR.
+    # Keep the trendline trigger/retest level separate from the entry price.
+    direction = "bullish" if "BULLISH" in signal else (
+        "bearish" if "BEARISH" in signal else None
+    )
+    entry_reference = None
+    stop = target1 = target2 = None
+    breakout_breakdown_level = None
+    retest_level = None
+    if direction == "bullish":
+        breakout_breakdown_level = float(resistance["value"]) if resistance else None
+        retest_level = breakout_breakdown_level
+    elif direction == "bearish":
+        breakout_breakdown_level = float(support["value"]) if support else None
+        retest_level = breakout_breakdown_level
+
+    if direction == "bullish" and atr > 0:
+        entry_reference = close
+        stop = entry_reference - atr
+        target1 = entry_reference + atr
+        target2 = entry_reference + (2 * atr)
+    elif direction == "bearish" and atr > 0:
+        entry_reference = close
+        stop = entry_reference + atr
+        target1 = entry_reference - atr
+        target2 = entry_reference - (2 * atr)
+
     return {
         "structure": structure,
         "signal": signal,
         "setup_detail": setup_detail,
         "price": close,
+        "atr": atr,
+        "direction": direction,
+        "entry_reference": entry_reference,
+        "breakout_breakdown_level": breakout_breakdown_level,
+        "retest_level": retest_level,
+        "stop": stop,
+        "target1": target1,
+        "target2": target2,
         "resistance": resistance,
         "support": support,
         "high_points": high_points,
@@ -390,6 +440,31 @@ def render_chart(symbol, timeframe, frame, window, bars):
         f"${support['value']:,.2f}" if support else "Not available",
     )
     metric4.metric("Volume vs. 20-bar avg.", f"{result['volume_ratio']:.2f}×")
+
+    st.markdown("#### 🎯 Trade planning levels")
+    if result["entry_reference"] is not None:
+        plan_cols = st.columns(5)
+        plan_cols[0].metric("Entry · signal close", f"${result['entry_reference']:,.2f}")
+        plan_cols[1].metric("Stop reference", f"${result['stop']:,.2f}")
+        plan_cols[2].metric("Target 1 · 1R", f"${result['target1']:,.2f}")
+        plan_cols[3].metric("Target 2 · 2R", f"${result['target2']:,.2f}")
+        plan_cols[4].metric("ATR (14)", f"${result['atr']:,.2f}")
+        if result["breakout_breakdown_level"] is not None:
+            st.caption(
+                f"Breakout / Breakdown Level: ${result['breakout_breakdown_level']:,.2f} "
+                "(bullish = resistance to cross; bearish = support to cross)."
+            )
+        if result["retest_level"] is not None:
+            st.caption(f"Retest Level to watch: ${result['retest_level']:,.2f}")
+        st.caption(
+            "Matches the main screener's calculation: entry is the latest signal-candle close, "
+            "stop is 1 ATR, Target 1 is 1 ATR, and Target 2 is 2 ATR. "
+            "The direction-aware breakout/breakdown and retest levels are shown separately. "
+            "Bullish uses resistance; bearish uses support. These are planning levels, "
+            "not guaranteed fills or price forecasts."
+        )
+    else:
+        st.info("No directional entry plan yet. Wait for a clearer bullish or bearish setup.")
 
     # Use evenly spaced numeric positions instead of real timestamps on the
     # horizontal axis. This removes overnight/weekend gaps that bunch candles
@@ -569,6 +644,13 @@ for symbol in STOCKS:
         "Structure": result["structure"],
         "Entry Setup": result["signal"],
         "Price": round(result["price"], 2),
+        "Entry (Signal Close)": round(result["entry_reference"], 2) if result["entry_reference"] is not None else None,
+        "Breakout / Breakdown Level": round(result["breakout_breakdown_level"], 2) if result["breakout_breakdown_level"] is not None else None,
+        "Retest Level": round(result["retest_level"], 2) if result["retest_level"] is not None else None,
+        "Stop (1 ATR)": round(result["stop"], 2) if result["stop"] is not None else None,
+        "Target 1": round(result["target1"], 2) if result["target1"] is not None else None,
+        "Target 2": round(result["target2"], 2) if result["target2"] is not None else None,
+        "ATR (14)": round(result["atr"], 2) if result["atr"] else None,
         "Resistance": round(result["resistance"]["value"], 2) if result["resistance"] else None,
         "Support": round(result["support"]["value"], 2) if result["support"] else None,
         "Volume / Avg.": round(result["volume_ratio"], 2),
@@ -603,7 +685,7 @@ scan_table["_priority"] = scan_table["Entry Setup"].map(priority).fillna(11)
 scan_table = scan_table.sort_values(["_priority", "Ticker"]).drop(columns=["_priority"])
 
 st.subheader(f"Scanner results · {scan_timeframe}")
-st.caption("Entry setups are based on candle closes crossing projected trendlines; volume confirmation uses the prior 20 bars.")
+st.caption("Trade levels use the main screener's method: entry at signal-candle close, stop 1 ATR away, Target 1 at 1 ATR, Target 2 at 2 ATR. Breakout / Breakdown Level is resistance for bullish setups or support for bearish setups; Retest Level is shown separately. Each selected timeframe calculates its own ATR and price. Estimates only; volume confirmation uses the prior 20 bars.")
 st.dataframe(scan_table, use_container_width=True, hide_index=True)
 st.caption(
     f"Symbols with usable data: {len(scan_rows)} of {len(STOCKS)} · "
@@ -646,6 +728,7 @@ with st.expander("How to read the scanner"):
     st.write("**Retest hold/rejection:** price revisits the broken line and closes back on the breakout side.")
     st.write("**Possible trend reversal:** a bullish retest while swing structure is still descending, or a bearish retest while swing structure is still ascending. The short-term setup conflicts with the older swing structure, so wait for follow-through rather than treating it as a guaranteed reversal.")
     st.write("**Above/below — wait for retest:** price was already beyond the line; it is not a fresh breakout signal.")
+    st.write("**Entry/stop/targets:** calculations match the main screener: entry is the latest signal-candle close; stop is 1 ATR from entry; Target 1 is 1 ATR and Target 2 is 2 ATR. The direction-aware Breakout / Breakdown Level and Retest Level are displayed separately. Bullish uses resistance; bearish uses support. These are planning references, not price predictions or guaranteed fills. No directional levels are shown for WAIT/approaching setups.")
     st.write("Signals use the latest downloaded candle. Confirm that candle has finished before acting; intraday data can include an unfinished candle. Volume and trendlines are filters, not guarantees.")
     st.write("Swing points are confirmed only after the selected number of bars on both sides, so pivots are intentionally delayed.")
     st.write(
