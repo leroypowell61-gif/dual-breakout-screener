@@ -303,11 +303,27 @@ def analyze_frame(frame, window):
             signal = "🟡 BEARISH BREAK — VOLUME NOT CONFIRMED"
             setup_detail = "Close crossed below support, but volume confirmation is missing. Wait; do not treat as confirmed."
     elif bullish_retest:
-        signal = "🟢 BULLISH RETEST HOLD"
-        setup_detail = "Price retested resistance from above and closed back above it."
+        if structure.startswith("🔴 DESCENDING"):
+            signal = "🟢 BULLISH RETEST — POSSIBLE TREND REVERSAL"
+            setup_detail = (
+                "Price retested resistance from above and held, while the "
+                "broader swing structure is still descending. This may be an "
+                "early bullish trend change; wait for follow-through."
+            )
+        else:
+            signal = "🟢 BULLISH RETEST HOLD"
+            setup_detail = "Price retested resistance from above and closed back above it."
     elif bearish_retest:
-        signal = "🔴 BEARISH RETEST REJECTION"
-        setup_detail = "Price retested support from below and closed back below it."
+        if structure.startswith("🟢 ASCENDING"):
+            signal = "🔴 BEARISH RETEST — POSSIBLE TREND REVERSAL"
+            setup_detail = (
+                "Price retested support from below and failed, while the "
+                "broader swing structure is still ascending. This may be an "
+                "early bearish trend change; wait for follow-through."
+            )
+        else:
+            signal = "🔴 BEARISH RETEST REJECTION"
+            setup_detail = "Price retested support from below and closed back below it."
     elif resistance and close > resistance["value"]:
         signal = "🟡 ABOVE RESISTANCE — WAIT FOR RETEST"
         setup_detail = "Price is already above projected resistance; this is not a fresh breakout. Watch for a retest."
@@ -573,13 +589,15 @@ priority = {
     "🔴 CONFIRMED BEARISH BREAKDOWN": 1,
     "🟢 BULLISH RETEST HOLD": 2,
     "🔴 BEARISH RETEST REJECTION": 3,
-    "🟡 BULLISH BREAK — VOLUME NOT CONFIRMED": 4,
-    "🟡 BEARISH BREAK — VOLUME NOT CONFIRMED": 5,
-    "🟠 APPROACHING RESISTANCE": 6,
-    "🟠 APPROACHING SUPPORT": 7,
-    "🟡 ABOVE RESISTANCE — WAIT FOR RETEST": 8,
-    "🟡 BELOW SUPPORT — WAIT FOR RETEST": 9,
-    "⚪ WAIT — NO SETUP": 10,
+    "🟢 BULLISH RETEST — POSSIBLE TREND REVERSAL": 4,
+    "🔴 BEARISH RETEST — POSSIBLE TREND REVERSAL": 5,
+    "🟡 BULLISH BREAK — VOLUME NOT CONFIRMED": 6,
+    "🟡 BEARISH BREAK — VOLUME NOT CONFIRMED": 7,
+    "🟠 APPROACHING RESISTANCE": 8,
+    "🟠 APPROACHING SUPPORT": 9,
+    "🟡 ABOVE RESISTANCE — WAIT FOR RETEST": 10,
+    "🟡 BELOW SUPPORT — WAIT FOR RETEST": 11,
+    "⚪ WAIT — NO SETUP": 12,
 }
 scan_table["_priority"] = scan_table["Entry Setup"].map(priority).fillna(11)
 scan_table = scan_table.sort_values(["_priority", "Ticker"]).drop(columns=["_priority"])
@@ -626,6 +644,7 @@ with st.expander("How to read the scanner"):
     st.write("**Volume not confirmed:** price closed across the line, but volume did not meet the threshold. Wait for more evidence.")
     st.write("**Approaching:** price is within 0.5% of support or resistance. This is a watch condition, not an entry.")
     st.write("**Retest hold/rejection:** price revisits the broken line and closes back on the breakout side.")
+    st.write("**Possible trend reversal:** a bullish retest while swing structure is still descending, or a bearish retest while swing structure is still ascending. The short-term setup conflicts with the older swing structure, so wait for follow-through rather than treating it as a guaranteed reversal.")
     st.write("**Above/below — wait for retest:** price was already beyond the line; it is not a fresh breakout signal.")
     st.write("Signals use the latest downloaded candle. Confirm that candle has finished before acting; intraday data can include an unfinished candle. Volume and trendlines are filters, not guarantees.")
     st.write("Swing points are confirmed only after the selected number of bars on both sides, so pivots are intentionally delayed.")
