@@ -18,7 +18,6 @@ st.caption(
     "Private owner-only test app. Separate from your live Snowman Shark screener."
 )
 
-# Reuse the OWNER_PASSWORD secret already used by the main app.
 OWNER_PASSWORD = str(st.secrets.get("OWNER_PASSWORD", ""))
 if "trendline_owner_ok" not in st.session_state:
     st.session_state["trendline_owner_ok"] = False
@@ -111,11 +110,7 @@ def extract_symbol_frame(raw, symbol):
 
 @st.cache_data(ttl=300, show_spinner=False)
 def download_price_sets(symbols):
-    """
-    Download hourly and daily data in small batches.
-
-    repair=False explicitly disables yfinance's optional price-repair feature.
-    """
+    """Download hourly and daily data in small batches."""
     hourly_output = {}
     daily_output = {}
     batch_size = 10
@@ -201,22 +196,70 @@ def find_pivots(series, window, want_high):
     return points
 
 
-def projected_line(points, series, last_index):
+def projected_line(points, series, close_series, last_index, is_resistance):
+    """
+    Return the newest valid projected trendline.
+
+    Resistance must remain above the latest close; support must remain below
+    it. A line is rejected if any later candle close has already broken it.
+    """
     if len(points) < 2:
         return None
 
-    a, b = points[-2], points[-1]
-    ya, yb = float(series.iloc[a]), float(series.iloc[b])
-    slope = (yb - ya) / max(1, b - a)
+    latest_close = float(close_series.iloc[last_index])
 
-    return {
-        "value": yb + slope * (last_index - b),
-        "slope": slope,
-        "a": a,
-        "b": b,
-        "ya": ya,
-        "yb": yb,
-    }
+    # Try the newest swing-point pairs first, then progressively older pairs.
+    for b_position in range(len(points) - 1, 0, -1):
+        b = points[b_position]
+        yb = float(series.iloc[b])
+
+        for a_position in range(b_position - 1, -1, -1):
+            a = points[a_position]
+            ya = float(series.iloc[a])
+
+            if b <= a:
+                continue
+
+            slope = (yb - ya) / (b - a)
+
+            def line_at(index):
+                return yb + slope * (index - b)
+
+            projected_value = line_at(last_index)
+
+            # Do not label a line below price as resistance or above price
+            # as support. This directly prevents the stale-line problem.
+            if is_resistance and projected_value <= latest_close:
+                continue
+            if not is_resistance and projected_value >= latest_close:
+                continue
+
+            # Reject the candidate if a later candle already closed through it.
+            broken = False
+            for i in range(b + 1, last_index + 1):
+                candle_close = float(close_series.iloc[i])
+                projected_at_i = line_at(i)
+
+                if is_resistance and candle_close > projected_at_i * 1.001:
+                    broken = True
+                    break
+                if not is_resistance and candle_close < projected_at_i * 0.999:
+                    broken = True
+                    break
+
+            if broken:
+                continue
+
+            return {
+                "value": projected_value,
+                "slope": slope,
+                "a": a,
+                "b": b,
+                "ya": ya,
+                "yb": yb,
+            }
+
+    return None
 
 
 def analyze_frame(frame, window):
@@ -228,8 +271,15 @@ def analyze_frame(frame, window):
     low_points = find_pivots(frame["Low"], window, False)
     last_index = len(frame) - 1
 
-    resistance = projected_line(high_points, frame["High"], last_index)
-    support = projected_line(low_points, frame["Low"], last_index)
+    resistance = projected_line(
+        high_points, frame["High"], frame["Close"], last_index,
+        is_resistance=True,
+    )
+    support = projected_line(
+        low_points, frame["Low"], frame["Close"], last_index,
+        is_resistance=False,
+    )
+
     close = float(frame["Close"].iloc[-1])
     previous_close = float(frame["Close"].iloc[-2])
     latest_high = float(frame["High"].iloc[-1])
@@ -243,18 +293,21 @@ def analyze_frame(frame, window):
         else:
             structure = "🟡 MIXED / CONVERGING"
     else:
-        structure = "⚪ WAITING FOR SWING POINTS"
+        structure = "⚪ WAITING FOR VALID TRENDLINES"
 
-    # Compare the latest close with the projected line at the latest bar,
-    # and the previous close with that same line projected one bar earlier.
     previous_resistance = None
     previous_support = None
     if resistance:
-        previous_resistance = resistance["yb"] + resistance["slope"] * ((last_index - 1) - resistance["b"])
+        previous_resistance = (
+            resistance["yb"]
+            + resistance["slope"] * ((last_index - 1) - resistance["b"])
+        )
     if support:
-        previous_support = support["yb"] + support["slope"] * ((last_index - 1) - support["b"])
+        previous_support = (
+            support["yb"]
+            + support["slope"] * ((last_index - 1) - support["b"])
+        )
 
-    # ATR(14) provides a volatility-based reference for risk and targets.
     previous_close_series = frame["Close"].shift(1)
     true_range = pd.concat(
         [
@@ -276,19 +329,19 @@ def analyze_frame(frame, window):
     volume_confirmed = volume_ratio >= 1.2
 
     signal = "⚪ WAIT — NO SETUP"
-    setup_detail = "No confirmed close beyond a trendline."
+    setup_detail = "No confirmed close beyond a valid projected trendline."
 
     bullish_cross = bool(
         resistance and previous_resistance is not None
-        and previous_close <= previous_resistance and close > resistance["value"]
+        and previous_close <= previous_resistance
+        and close > resistance["value"]
     )
     bearish_cross = bool(
         support and previous_support is not None
-        and previous_close >= previous_support and close < support["value"]
+        and previous_close >= previous_support
+        and close < support["value"]
     )
 
-    # A retest must touch/come very close to the broken line and close back
-    # on the breakout side. It is not treated as a fresh breakout.
     bullish_retest = bool(
         resistance and previous_resistance is not None
         and previous_close > previous_resistance
@@ -305,17 +358,29 @@ def analyze_frame(frame, window):
     if bullish_cross:
         if volume_confirmed:
             signal = "🟢 CONFIRMED BULLISH BREAKOUT"
-            setup_detail = "Latest candle closed above resistance with volume at least 1.2× its prior 20-bar average."
+            setup_detail = (
+                "Latest candle closed above resistance with volume at least "
+                "1.2× its prior 20-bar average."
+            )
         else:
             signal = "🟡 BULLISH BREAK — VOLUME NOT CONFIRMED"
-            setup_detail = "Close crossed above resistance, but volume confirmation is missing. Wait; do not treat as confirmed."
+            setup_detail = (
+                "Close crossed above resistance, but volume confirmation is "
+                "missing. Wait; do not treat as confirmed."
+            )
     elif bearish_cross:
         if volume_confirmed:
             signal = "🔴 CONFIRMED BEARISH BREAKDOWN"
-            setup_detail = "Latest candle closed below support with volume at least 1.2× its prior 20-bar average."
+            setup_detail = (
+                "Latest candle closed below support with volume at least "
+                "1.2× its prior 20-bar average."
+            )
         else:
             signal = "🟡 BEARISH BREAK — VOLUME NOT CONFIRMED"
-            setup_detail = "Close crossed below support, but volume confirmation is missing. Wait; do not treat as confirmed."
+            setup_detail = (
+                "Close crossed below support, but volume confirmation is "
+                "missing. Wait; do not treat as confirmed."
+            )
     elif bullish_retest:
         if structure.startswith("🔴 DESCENDING"):
             signal = "🟢 BULLISH RETEST — POSSIBLE TREND REVERSAL"
@@ -338,27 +403,28 @@ def analyze_frame(frame, window):
         else:
             signal = "🔴 BEARISH RETEST REJECTION"
             setup_detail = "Price retested support from below and closed back below it."
-    elif resistance and close > resistance["value"]:
-        signal = "🟡 ABOVE RESISTANCE — WAIT FOR RETEST"
-        setup_detail = "Price is already above projected resistance; this is not a fresh breakout. Watch for a retest."
-    elif support and close < support["value"]:
-        signal = "🟡 BELOW SUPPORT — WAIT FOR RETEST"
-        setup_detail = "Price is already below projected support; this is not a fresh breakdown. Watch for a retest."
     else:
         distances = []
         if resistance and resistance["value"] > 0:
-            distances.append((abs(close - resistance["value"]) / resistance["value"], "resistance"))
+            distances.append((
+                abs(close - resistance["value"]) / resistance["value"],
+                "resistance",
+            ))
         if support and support["value"] > 0:
-            distances.append((abs(close - support["value"]) / support["value"], "support"))
+            distances.append((
+                abs(close - support["value"]) / support["value"],
+                "support",
+            ))
+
         if distances:
             distance, nearest = min(distances)
             if distance <= 0.005:
                 signal = "🟠 APPROACHING " + nearest.upper()
-                setup_detail = f"Price is within 0.5% of projected {nearest}. Wait for a candle close through the line."
+                setup_detail = (
+                    f"Price is within 0.5% of projected {nearest}. "
+                    "Wait for a candle close through the line."
+                )
 
-    # Match the main screener's trade-planning math exactly:
-    # entry = latest signal candle close; stop = 1 ATR; targets = 1 ATR / 2 ATR.
-    # Keep the trendline trigger/retest level separate from the entry price.
     direction = "bullish" if "BULLISH" in signal else (
         "bearish" if "BEARISH" in signal else None
     )
@@ -366,6 +432,7 @@ def analyze_frame(frame, window):
     stop = target1 = target2 = None
     breakout_breakdown_level = None
     retest_level = None
+
     if direction == "bullish":
         breakout_breakdown_level = float(resistance["value"]) if resistance else None
         retest_level = breakout_breakdown_level
@@ -451,25 +518,22 @@ def render_chart(symbol, timeframe, frame, window, bars):
         plan_cols[4].metric("ATR (14)", f"${result['atr']:,.2f}")
         if result["breakout_breakdown_level"] is not None:
             st.caption(
-                f"Breakout / Breakdown Level: ${result['breakout_breakdown_level']:,.2f} "
+                f"Breakout / Breakdown Level: "
+                f"${result['breakout_breakdown_level']:,.2f} "
                 "(bullish = resistance to cross; bearish = support to cross)."
             )
         if result["retest_level"] is not None:
             st.caption(f"Retest Level to watch: ${result['retest_level']:,.2f}")
         st.caption(
-            "Matches the main screener's calculation: entry is the latest signal-candle close, "
-            "stop is 1 ATR, Target 1 is 1 ATR, and Target 2 is 2 ATR. "
-            "The direction-aware breakout/breakdown and retest levels are shown separately. "
-            "Bullish uses resistance; bearish uses support. These are planning levels, "
+            "Matches the main screener's calculation: entry is the latest "
+            "signal-candle close, stop is 1 ATR, Target 1 is 1 ATR, and "
+            "Target 2 is 2 ATR. The direction-aware breakout/breakdown and "
+            "retest levels are shown separately. These are planning levels, "
             "not guaranteed fills or price forecasts."
         )
     else:
         st.info("No directional entry plan yet. Wait for a clearer bullish or bearish setup.")
 
-    # Use evenly spaced numeric positions instead of real timestamps on the
-    # horizontal axis. This removes overnight/weekend gaps that bunch candles
-    # together on phone screens. Actual timestamps remain visible in hover text
-    # and as date labels along the bottom.
     x_positions = np.arange(len(chart_frame))
     date_labels = [
         pd.Timestamp(value).strftime("%b %d<br>%I:%M %p")
@@ -685,7 +749,14 @@ scan_table["_priority"] = scan_table["Entry Setup"].map(priority).fillna(11)
 scan_table = scan_table.sort_values(["_priority", "Ticker"]).drop(columns=["_priority"])
 
 st.subheader(f"Scanner results · {scan_timeframe}")
-st.caption("Trade levels use the main screener's method: entry at signal-candle close, stop 1 ATR away, Target 1 at 1 ATR, Target 2 at 2 ATR. Breakout / Breakdown Level is resistance for bullish setups or support for bearish setups; Retest Level is shown separately. Each selected timeframe calculates its own ATR and price. Estimates only; volume confirmation uses the prior 20 bars.")
+st.caption(
+    "Trade levels use the main screener's method: entry at signal-candle "
+    "close, stop 1 ATR away, Target 1 at 1 ATR, Target 2 at 2 ATR. "
+    "Breakout / Breakdown Level is resistance for bullish setups or support "
+    "for bearish setups; Retest Level is shown separately. Each selected "
+    "timeframe calculates its own ATR and price. Estimates only; volume "
+    "confirmation uses the prior 20 bars."
+)
 st.dataframe(scan_table, use_container_width=True, hide_index=True)
 st.caption(
     f"Symbols with usable data: {len(scan_rows)} of {len(STOCKS)} · "
@@ -722,18 +793,57 @@ for timeframe in ["1HR", "2HR", "Daily"]:
     st.divider()
 
 with st.expander("How to read the scanner"):
-    st.write("**Confirmed breakout/breakdown:** the latest candle closes across the projected line AND volume is at least 1.2× the previous 20-bar average.")
-    st.write("**Volume not confirmed:** price closed across the line, but volume did not meet the threshold. Wait for more evidence.")
-    st.write("**Approaching:** price is within 0.5% of support or resistance. This is a watch condition, not an entry.")
-    st.write("**Retest hold/rejection:** price revisits the broken line and closes back on the breakout side.")
-    st.write("**Possible trend reversal:** a bullish retest while swing structure is still descending, or a bearish retest while swing structure is still ascending. The short-term setup conflicts with the older swing structure, so wait for follow-through rather than treating it as a guaranteed reversal.")
-    st.write("**Above/below — wait for retest:** price was already beyond the line; it is not a fresh breakout signal.")
-    st.write("**Entry/stop/targets:** calculations match the main screener: entry is the latest signal-candle close; stop is 1 ATR from entry; Target 1 is 1 ATR and Target 2 is 2 ATR. The direction-aware Breakout / Breakdown Level and Retest Level are displayed separately. Bullish uses resistance; bearish uses support. These are planning references, not price predictions or guaranteed fills. No directional levels are shown for WAIT/approaching setups.")
-    st.write("Signals use the latest downloaded candle. Confirm that candle has finished before acting; intraday data can include an unfinished candle. Volume and trendlines are filters, not guarantees.")
-    st.write("Swing points are confirmed only after the selected number of bars on both sides, so pivots are intentionally delayed.")
     st.write(
-        "**Timeframes:** 1HR uses hourly candles; 2HR is built by combining hourly "
-        "candles; Daily uses daily candles. Each chart calculates its own trendlines."
+        "**Confirmed breakout/breakdown:** the latest candle closes across "
+        "the projected line AND volume is at least 1.2× the previous "
+        "20-bar average."
+    )
+    st.write(
+        "**Volume not confirmed:** price closed across the line, but volume "
+        "did not meet the threshold. Wait for more evidence."
+    )
+    st.write(
+        "**Approaching:** price is within 0.5% of support or resistance. "
+        "This is a watch condition, not an entry."
+    )
+    st.write(
+        "**Retest hold/rejection:** price revisits the broken line and closes "
+        "back on the breakout side."
+    )
+    st.write(
+        "**Possible trend reversal:** a bullish retest while swing structure "
+        "is still descending, or a bearish retest while swing structure is "
+        "still ascending. Wait for follow-through."
+    )
+    st.write(
+        "**Above/below — wait for retest:** price was already beyond the "
+        "line; it is not a fresh breakout signal."
+    )
+    st.write(
+        "**Entry/stop/targets:** entry is the latest signal-candle close; "
+        "stop is 1 ATR from entry; Target 1 is 1 ATR and Target 2 is 2 ATR. "
+        "The direction-aware Breakout / Breakdown Level and Retest Level "
+        "are displayed separately. These are planning references, not "
+        "price predictions or guaranteed fills."
+    )
+    st.write(
+        "Signals use the latest downloaded candle. Confirm that candle has "
+        "finished before acting; intraday data can include an unfinished "
+        "candle. Volume and trendlines are filters, not guarantees."
+    )
+    st.write(
+        "Swing points are confirmed only after the selected number of bars "
+        "on both sides, so pivots are intentionally delayed."
+    )
+    st.write(
+        "**Timeframes:** 1HR uses hourly candles; 2HR is built by combining "
+        "hourly candles; Daily uses daily candles. Each chart calculates its "
+        "own trendlines."
+    )
+    st.write(
+        "**Trendline validity:** resistance is only displayed above the "
+        "latest close and support only below it. A candidate line is discarded "
+        "if a later candle close has already broken through it."
     )
 
 st.caption(
