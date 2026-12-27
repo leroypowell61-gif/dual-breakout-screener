@@ -14,6 +14,7 @@ import pandas as pd
 import numpy as np
 from streamlit_autorefresh import st_autorefresh
 
+
 # ============================================================
 # SNOWMAN SHARK FINDER — SEPARATE 4HR TEST BUILD
 # Production app.py remains untouched. Daily High/Low 8 scanner
@@ -31,6 +32,7 @@ st.warning(
     "from the live screener. Daily High/Low 8 scanner is not included."
 )
 st_autorefresh(interval=300000, key="auto_refresh")
+
 
 # ============================================================
 # ALERT DELIVERY
@@ -62,6 +64,7 @@ def send_discord_alert(message):
         st.error(f"Discord connection error: {exc}")
         return False
 
+
 def send_email_alert(subject, body):
     try:
         msg = EmailMessage()
@@ -80,6 +83,7 @@ def send_email_alert(subject, body):
     except Exception as exc:
         st.error("Email error: " + str(exc))
         return False
+
 
 # ============================================================
 # OWNER CONTROLS
@@ -129,6 +133,7 @@ if st.session_state.get("owner_authenticated", False):
                 if send_discord_alert(msg):
                     st.success("Test alert sent.")
 
+
 # ============================================================
 # STOCK LIST
 # ============================================================
@@ -161,6 +166,7 @@ with clear_col:
         st.cache_data.clear()
         st.rerun()
 
+
 # ============================================================
 # MARKET DATA
 # ============================================================
@@ -184,6 +190,7 @@ def get_data(ticker, interval, period):
     except Exception:
         return None
 
+
 def trend_state(data, timeframe, exclude_last=False):
     if data is None or len(data) < 25:
         return "⚪ INSUFFICIENT DATA"
@@ -202,6 +209,7 @@ def trend_state(data, timeframe, exclude_last=False):
         return "🔴 BEARISH CONTINUATION"
     return "🟡 MIXED / WAIT"
 
+
 def daily_trend_state(data):
     if data is None or len(data) < 25:
         return "⚪ INSUFFICIENT DATA"
@@ -214,6 +222,7 @@ def daily_trend_state(data):
     except Exception:
         pass
     return trend_state(frame, "Daily")
+
 
 # ============================================================
 # 4HR BAR BUILDER
@@ -264,6 +273,7 @@ def build_four_hour_bars(hourly):
         return None
     result = pd.DataFrame(bars).set_index("Timestamp")
     return result[["Open", "High", "Low", "Close", "Volume"]].sort_index()
+
 
 # ============================================================
 # SHARED BREAKOUT / BREAKDOWN ANALYSIS
@@ -348,6 +358,7 @@ def analyze_timeframe(data, label):
         f"{label} Volume Confirmed": "Yes" if volume_ok else "No"
     }
 
+
 # ============================================================
 # FULL STOCK ANALYSIS
 # ============================================================
@@ -396,6 +407,7 @@ def analyze_stock(ticker):
     }
     return result
 
+
 # ============================================================
 # MAIN SCREENER
 # ============================================================
@@ -406,8 +418,9 @@ st.write(
     "and Daily trends. Automatic refresh every 5 minutes."
 )
 st.caption(
-    "1HR = entry timing | 4HR = independent test signals | "
-    "2HR + Daily agreement = swing direction."
+    "1HR = entry timing | 2HR + Daily = swing direction | "
+    "4HR = independent test signals. Use the chart selector below "
+    "to view one timeframe at a time."
 )
 st.info(
     "4HR construction note: this test uses the first complete four "
@@ -583,3 +596,62 @@ if results:
     )
 else:
     st.warning("No stock data returned. Check your connection and ticker symbols.")
+
+
+# ============================================================
+# CHART VIEW — ONE TIMEFRAME AT A TIME TO KEEP THE PAGE SHORT
+# ============================================================
+
+st.divider()
+st.subheader("📈 Chart Viewer")
+chart_col1, chart_col2 = st.columns(2)
+with chart_col1:
+    chart_ticker = st.selectbox(
+        "Choose ticker",
+        options=stocks,
+        index=0 if stocks else None,
+        key="chart_ticker_select"
+    )
+with chart_col2:
+    chart_timeframe = st.selectbox(
+        "Choose chart timeframe",
+        ["1HR", "2HR", "4HR", "Daily"],
+        index=0,
+        key="chart_timeframe_select"
+    )
+
+if chart_ticker:
+    with st.spinner(f"Loading {chart_ticker} {chart_timeframe} chart..."):
+        if chart_timeframe == "1HR":
+            chart_data = get_data(chart_ticker, "1h", "3mo")
+        elif chart_timeframe == "2HR":
+            chart_hourly = get_data(chart_ticker, "1h", "3mo")
+            if chart_hourly is not None:
+                chart_data = chart_hourly.resample(
+                    "2h", label="left", closed="left"
+                ).agg({
+                    "Open": "first", "High": "max", "Low": "min",
+                    "Close": "last", "Volume": "sum"
+                }).dropna(subset=["Close"])
+                if len(chart_data) > 25:
+                    chart_data = chart_data.iloc[:-1]
+            else:
+                chart_data = None
+        elif chart_timeframe == "4HR":
+            chart_hourly = get_data(chart_ticker, "1h", "3mo")
+            chart_data = build_four_hour_bars(chart_hourly)
+        else:
+            chart_data = get_data(chart_ticker, "1d", "6mo")
+
+    if chart_data is not None and not chart_data.empty:
+        st.caption(
+            f"Showing {chart_ticker} — {chart_timeframe}. "
+            "Only this selected chart is displayed; the full signal table "
+            "above continues to show every timeframe."
+        )
+        st.line_chart(chart_data["Close"].tail(100), height=320)
+        latest_chart_close = float(chart_data["Close"].iloc[-1])
+        st.metric("Latest chart close", f"${latest_chart_close:,.2f}")
+    else:
+        st.warning(f"No {chart_timeframe} chart data is available for {chart_ticker}.")
+
