@@ -66,23 +66,29 @@ def send_discord_alert(message):
 
 
 def send_owner_portal_alert(message):
-    """Send experimental squeeze alerts to a separate private owner channel."""
+    """Send A+ test alerts only to the private owner-portal webhook."""
     try:
         webhook_url = st.secrets.get("OWNER_PORTAL_WEBHOOK_URL", "")
         if not webhook_url:
-            st.warning("OWNER_PORTAL_WEBHOOK_URL is missing from Streamlit Secrets.")
+            st.error("OWNER_PORTAL_WEBHOOK_URL is missing from Streamlit Secrets.")
             return False
         payload = json.dumps({"content": message}).encode("utf-8")
         request = urllib.request.Request(
             webhook_url + "?wait=true",
             data=payload,
-            headers={"Content-Type": "application/json", "User-Agent": "SnowmanOwnerPortal/TEST"},
+            headers={
+                "Content-Type": "application/json",
+                "User-Agent": "SnowmanSharkFinder-APlus-Test"
+            },
             method="POST"
         )
         with urllib.request.urlopen(request, timeout=15) as response:
             return response.status in (200, 204)
+    except urllib.error.HTTPError as exc:
+        st.error(f"Owner Portal Discord HTTP Error: {exc.code}")
+        return False
     except Exception as exc:
-        st.error(f"Owner Portal Discord error: {exc}")
+        st.error(f"Owner Portal Discord connection error: {exc}")
         return False
 
 
@@ -153,6 +159,28 @@ if st.session_state.get("owner_authenticated", False):
                 )
                 if send_discord_alert(msg):
                     st.success("Test alert sent.")
+
+    st.divider()
+    st.subheader("⭐ A+ Squeeze Alert Test")
+    st.caption("Sends sample alerts only to OWNER_PORTAL_WEBHOOK_URL (#owner-portal). No automatic A+ alerts are enabled.")
+    aplus_cols = st.columns(2)
+    aplus_tests = [
+        ("🟢 Test A+ Bullish Alert", "BULLISH A+ SQUEEZE SETUP", "🟢", "BUILDING"),
+        ("🔴 Test A+ Bearish Alert", "BEARISH A+ SQUEEZE SETUP", "🔴", "FIRED"),
+    ]
+    for col, (label, direction, emoji, status) in zip(aplus_cols, aplus_tests):
+        with col:
+            if st.button(label, key="owner_portal_" + status + direction):
+                msg = (
+                    "⛄🦈 **SNOWMAN SHARK FINDER — A+ TEST ALERT** 🦈⛄\n"
+                    f"**SETUP:** {direction}\n"
+                    "**TICKER:** TEST\n"
+                    "**A+ SCORE:** 95 / 100\n"
+                    f"**SQUEEZE STATUS:** {status}\n"
+                    "Sample test only — not a live market signal."
+                )
+                if send_owner_portal_alert(msg):
+                    st.success("A+ test alert sent to the private Owner Portal.")
 
 
 # ============================================================
@@ -724,22 +752,35 @@ if results:
             hide_index=True
         )
     else:
-        st.caption("Compact keeps the key signals visible. Select a ticker below to inspect every timeframe and its trade levels.")
-        compact_cols = ["Ticker", "Price", "1HR Signal", "4HR Signal", "A+ Score", "A+ Rank Direction", "Squeeze Status"]
+        compact_tf = st.selectbox(
+            "Choose timeframe / view",
+            ["1HR", "2HR", "4HR", "Daily", "Swing"],
+            key="compact_timeframe"
+        )
+        if compact_tf == "1HR":
+            compact_cols = ["Ticker", "Price", "1HR Signal", "1HR Entry", "1HR Stop", "1HR Target 1", "1HR Target 2"]
+        elif compact_tf == "2HR":
+            compact_cols = ["Ticker", "Price", "2HR Trend"]
+        elif compact_tf == "4HR":
+            compact_cols = ["Ticker", "Price", "4HR Signal", "4HR Entry", "4HR Stop", "4HR Target 1", "4HR Target 2"]
+        elif compact_tf == "Daily":
+            compact_cols = ["Ticker", "Price", "Daily Trend"]
+        else:
+            compact_cols = ["Ticker", "Price", "2HR Trend", "Daily Trend", "🎯 SWING SIGNAL"]
         st.dataframe(df[compact_cols], width="stretch", hide_index=True)
-        chosen_ticker = st.selectbox("Select stock for full signal details", df["Ticker"].tolist(), key="compact_ticker_details")
+        chosen_ticker = st.selectbox("Ticker details", df["Ticker"].tolist(), key="compact_ticker_details")
         chosen = df.loc[df["Ticker"] == chosen_ticker].iloc[0]
-        st.markdown(f"### {chosen_ticker} — ${chosen['Price']}")
-        st.write(f"**1HR:** {chosen['1HR Signal']}  |  **2HR:** {chosen['2HR Trend']}")
-        st.write(f"**4HR:** {chosen['4HR Signal']}  |  **Daily:** {chosen['Daily Trend']}")
-        st.write(f"**Swing:** {chosen['🎯 SWING SIGNAL']}")
-        st.write(f"**A+ Score:** {chosen['A+ Score']}/100 — {chosen['A+ Rank Direction']}  |  **Squeeze:** {chosen['Squeeze Status']}  |  **Momentum:** {chosen['Momentum']}")
-        for prefix in ("1HR", "4HR"):
-            st.markdown(f"**{prefix} trade levels**")
-            level_cols = st.columns(4)
-            for col, label in zip(level_cols, ("Entry", "Stop", "Target 1", "Target 2")):
-                value = chosen[f"{prefix} {label}"]
-                col.metric(f"{prefix} {label}", f"${value:.2f}" if pd.notna(value) else "—")
+        if compact_tf in ("1HR", "4HR"):
+            prefix = compact_tf
+            detail_cols = st.columns(4)
+            detail_cols[0].metric("Entry", f"${chosen[f'{prefix} Entry']:.2f}" if pd.notna(chosen[f"{prefix} Entry"]) else "—")
+            detail_cols[1].metric("Stop", f"${chosen[f'{prefix} Stop']:.2f}" if pd.notna(chosen[f"{prefix} Stop"]) else "—")
+            detail_cols[2].metric("Target 1", f"${chosen[f'{prefix} Target 1']:.2f}" if pd.notna(chosen[f"{prefix} Target 1"]) else "—")
+            detail_cols[3].metric("Target 2", f"${chosen[f'{prefix} Target 2']:.2f}" if pd.notna(chosen[f"{prefix} Target 2"]) else "—")
+        else:
+            st.write(f"**2HR:** {chosen['2HR Trend']}")
+            st.write(f"**Daily:** {chosen['Daily Trend']}")
+            st.write(f"**Swing:** {chosen['🎯 SWING SIGNAL']}")
 
     st.subheader("⭐ A+ Squeeze Setup Scorecard")
     st.caption("Experimental 0–100 ranking calculated from 1HR bars: squeeze 25, momentum 25, trend 20, volume 15, structure 15. Other timeframes are shown for confirmation context.")
@@ -747,48 +788,6 @@ if results:
     score_cols = ["Ticker", "Price", "A+ Score", "A+ Rank Direction", "Squeeze Status", "Momentum", "1HR Signal", "2HR Trend", "4HR Signal", "Daily Trend", "🎯 SWING SIGNAL", "Squeeze Pts", "Momentum Pts", "Trend Pts", "Volume Pts", "Structure Pts"]
     st.dataframe(score_df[score_cols], width="stretch", hide_index=True)
     st.caption("90–100 A+ | 80–89 Strong | 70–79 Developing | Below 70 Watch. Scores are ranking aids, not win probabilities or trade guarantees.")
-
-    # Separate private owner-only squeeze alert stream; never uses the VIP webhook.
-    st.subheader("🔒 Owner Portal — Squeeze Test Alerts")
-    if st.session_state.get("owner_authenticated", False):
-        enable_squeeze_alerts = st.checkbox(
-            "Enable A+ Squeeze test alerts to private #owner-portal",
-            value=False,
-            key="enable_owner_portal_squeeze_alerts"
-        )
-        st.caption("Requires OWNER_PORTAL_WEBHOOK_URL in this test app's Streamlit Secrets. Alerts are sent only on a new qualifying state.")
-        current_squeeze_states = {}
-        for _, row in df.iterrows():
-            status = str(row["Squeeze Status"])
-            score = int(row["A+ Score"])
-            direction = str(row["A+ Rank Direction"])
-            if score >= 80 and status in ("🟡 BUILDING", "🟢 FIRED"):
-                event = "BUILDING" if "BUILDING" in status else "FIRED"
-                current_squeeze_states[row["Ticker"]] = f"{direction}|{event}|{score // 10}"
-        if "previous_owner_squeeze_states" not in st.session_state:
-            st.session_state["previous_owner_squeeze_states"] = current_squeeze_states.copy()
-        elif enable_squeeze_alerts:
-            previous_states = st.session_state["previous_owner_squeeze_states"]
-            for ticker, state in current_squeeze_states.items():
-                if previous_states.get(ticker) != state:
-                    row = df.loc[df["Ticker"] == ticker].iloc[0]
-                    event = "SQUEEZE BUILDING" if "BUILDING" in state else "A+ SQUEEZE FIRED"
-                    message = (
-                        "🔐 **SNOWMAN OWNER PORTAL — TEST ALERT**\n"
-                        f"**{event}**\n**TICKER:** {ticker}\n"
-                        f"**PRICE:** ${row['Price']}\n**SCORE:** {row['A+ Score']}/100 — {row['A+ Rank Direction']}\n"
-                        f"**SQUEEZE:** {row['Squeeze Status']}\n**MOMENTUM:** {row['Momentum']}\n"
-                        f"**1HR:** {row['1HR Signal']}\n**2HR:** {row['2HR Trend']}\n"
-                        f"**4HR:** {row['4HR Signal']}\n**DAILY:** {row['Daily Trend']}\n"
-                        f"**1HR ENTRY/STOP/T1/T2:** {row['1HR Entry']} / {row['1HR Stop']} / {row['1HR Target 1']} / {row['1HR Target 2']}\n"
-                        "Experimental screening alert — confirm price action before trading."
-                    )
-                    send_owner_portal_alert(message)
-            st.session_state["previous_owner_squeeze_states"] = current_squeeze_states.copy()
-        else:
-            st.session_state["previous_owner_squeeze_states"] = current_squeeze_states.copy()
-    else:
-        st.caption("Private squeeze alert controls are hidden until Owner Controls are unlocked.")
 
     st.subheader("🎯 Signal Summary")
     metrics = st.columns(6)
