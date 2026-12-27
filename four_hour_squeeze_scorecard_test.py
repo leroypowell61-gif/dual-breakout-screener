@@ -415,6 +415,11 @@ def analyze_timeframe(data, label):
 # This is a screening score, not a validated probability of success.
 # ============================================================
 
+def val(x):
+    """Convert a numeric price to a display-safe rounded value."""
+    return round(float(x), 2) if pd.notna(x) else None
+
+
 def squeeze_scorecard(data):
     empty = {
         "A+ Score": 0,
