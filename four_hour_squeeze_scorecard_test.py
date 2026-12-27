@@ -746,7 +746,7 @@ if results:
             st.write(f"**Swing:** {chosen['🎯 SWING SIGNAL']}")
 
     # --------------------------------------------------------
-    # INTERACTIVE CANDLESTICK CHART VIEWER
+    # INTERACTIVE LINE CHART VIEWER
     # Restored below the screener table; independent of table mode.
     # --------------------------------------------------------
     st.divider()
@@ -796,15 +796,13 @@ if results:
                 vertical_spacing=0.035, row_heights=[0.75, 0.25]
             )
             fig.add_trace(
-                go.Candlestick(
+                go.Scatter(
                     x=chart_data.index,
-                    open=chart_data["Open"],
-                    high=chart_data["High"],
-                    low=chart_data["Low"],
-                    close=chart_data["Close"],
-                    name=chart_ticker,
-                    increasing_line_color="#16a34a",
-                    decreasing_line_color="#dc2626"
+                    y=chart_data["Close"],
+                    mode="lines",
+                    name=f"{chart_ticker} Close",
+                    line=dict(width=2, color="#38bdf8"),
+                    connectgaps=False
                 ),
                 row=1, col=1
             )
