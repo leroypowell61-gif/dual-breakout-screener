@@ -65,33 +65,6 @@ def send_discord_alert(message):
         return False
 
 
-def send_owner_portal_alert(message):
-    """Send A+ test alerts only to the private owner-portal webhook."""
-    try:
-        webhook_url = st.secrets.get("OWNER_PORTAL_WEBHOOK_URL", "")
-        if not webhook_url:
-            st.error("OWNER_PORTAL_WEBHOOK_URL is missing from Streamlit Secrets.")
-            return False
-        payload = json.dumps({"content": message}).encode("utf-8")
-        request = urllib.request.Request(
-            webhook_url + "?wait=true",
-            data=payload,
-            headers={
-                "Content-Type": "application/json",
-                "User-Agent": "SnowmanSharkFinder-APlus-Test"
-            },
-            method="POST"
-        )
-        with urllib.request.urlopen(request, timeout=15) as response:
-            return response.status in (200, 204)
-    except urllib.error.HTTPError as exc:
-        st.error(f"Owner Portal Discord HTTP Error: {exc.code}")
-        return False
-    except Exception as exc:
-        st.error(f"Owner Portal Discord connection error: {exc}")
-        return False
-
-
 def send_email_alert(subject, body):
     try:
         msg = EmailMessage()
@@ -159,28 +132,6 @@ if st.session_state.get("owner_authenticated", False):
                 )
                 if send_discord_alert(msg):
                     st.success("Test alert sent.")
-
-    st.divider()
-    st.subheader("⭐ A+ Squeeze Alert Test")
-    st.caption("Sends sample alerts only to OWNER_PORTAL_WEBHOOK_URL (#owner-portal). No automatic A+ alerts are enabled.")
-    aplus_cols = st.columns(2)
-    aplus_tests = [
-        ("🟢 Test A+ Bullish Alert", "BULLISH A+ SQUEEZE SETUP", "🟢", "BUILDING"),
-        ("🔴 Test A+ Bearish Alert", "BEARISH A+ SQUEEZE SETUP", "🔴", "FIRED"),
-    ]
-    for col, (label, direction, emoji, status) in zip(aplus_cols, aplus_tests):
-        with col:
-            if st.button(label, key="owner_portal_" + status + direction):
-                msg = (
-                    "⛄🦈 **SNOWMAN SHARK FINDER — A+ TEST ALERT** 🦈⛄\n"
-                    f"**SETUP:** {direction}\n"
-                    "**TICKER:** TEST\n"
-                    "**A+ SCORE:** 95 / 100\n"
-                    f"**SQUEEZE STATUS:** {status}\n"
-                    "Sample test only — not a live market signal."
-                )
-                if send_owner_portal_alert(msg):
-                    st.success("A+ test alert sent to the private Owner Portal.")
 
 
 # ============================================================
@@ -415,11 +366,6 @@ def analyze_timeframe(data, label):
 # This is a screening score, not a validated probability of success.
 # ============================================================
 
-def val(x):
-    """Convert a numeric price to a display-safe rounded value."""
-    return round(float(x), 2) if pd.notna(x) else None
-
-
 def squeeze_scorecard(data):
     empty = {
         "A+ Score": 0,
@@ -431,11 +377,6 @@ def squeeze_scorecard(data):
         "Trend Pts": 0,
         "Volume Pts": 0,
         "Structure Pts": 0,
-        "A+ Entry": np.nan,
-        "A+ Stop": np.nan,
-        "A+ Target 1": np.nan,
-        "A+ Target 2": np.nan,
-        "A+ Target Basis": "—",
     }
     if data is None or len(data) < 30:
         return empty
@@ -510,26 +451,6 @@ def squeeze_scorecard(data):
         structure_pts = 4
 
     total = int(min(100, squeeze_pts + momentum_pts + trend_pts + volume_pts + structure_pts))
-
-    # Indicative A+ levels: current price as reference entry, ATR risk,
-    # and nearby 20-bar structure blended with ATR projection.
-    tr14 = tr.rolling(14).mean()
-    atr_now = float(tr14.iloc[-1]) if pd.notna(tr14.iloc[-1]) else 0.0
-    entry = price
-    if atr_now > 0 and bullish and total >= 70:
-        stop = min(price - atr_now, prior_low)
-        target1 = max(price + atr_now, prior_high)
-        target2 = max(price + 2.0 * atr_now, target1 + 0.5 * atr_now)
-        target_basis = "ATR + 20-bar resistance"
-    elif atr_now > 0 and bearish and total >= 70:
-        stop = max(price + atr_now, prior_high)
-        target1 = min(price - atr_now, prior_low)
-        target2 = min(price - 2.0 * atr_now, target1 - 0.5 * atr_now)
-        target_basis = "ATR + 20-bar support"
-    else:
-        entry = stop = target1 = target2 = np.nan
-        target_basis = "Available at score 70+ with directional momentum"
-
     if total >= 90:
         label = "⭐ A+ BULLISH" if bullish else ("⭐ A+ BEARISH" if bearish else "⚪ NEUTRAL")
     elif total >= 80:
@@ -549,11 +470,6 @@ def squeeze_scorecard(data):
         "Trend Pts": trend_pts,
         "Volume Pts": volume_pts,
         "Structure Pts": structure_pts,
-        "A+ Entry": val(entry),
-        "A+ Stop": val(stop),
-        "A+ Target 1": val(target1),
-        "A+ Target 2": val(target2),
-        "A+ Target Basis": target_basis,
     }
 
 
@@ -780,9 +696,19 @@ if results:
         key="screen_layout_mode"
     )
 
+    # Keep A+ scoring fields out of the regular Shark Finder table.
+    # They remain available only in the separate owner-locked scorecard below.
+    a_plus_only_columns = {
+        "A+ Score", "A+ Rank Direction", "Squeeze Status", "Momentum",
+        "Squeeze Pts", "Momentum Pts", "Trend Pts", "Volume Pts",
+        "Structure Pts"
+    }
+    main_table_cols = [c for c in df.columns if c not in a_plus_only_columns]
+    main_table_df = df[main_table_cols].copy()
+
     if display_mode == "Full View (computer)":
         st.dataframe(
-            df.style.apply(style_table, axis=None),
+            main_table_df.style.apply(style_table, axis=None),
             width="stretch",
             hide_index=True
         )
@@ -817,39 +743,17 @@ if results:
             st.write(f"**Daily:** {chosen['Daily Trend']}")
             st.write(f"**Swing:** {chosen['🎯 SWING SIGNAL']}")
 
-    st.subheader("⭐ A+ Squeeze Setup Scorecard")
-    st.caption("Experimental 0–100 ranking calculated from 1HR bars: squeeze 25, momentum 25, trend 20, volume 15, structure 15. Other timeframes are shown for confirmation context.")
-    score_df = df.sort_values(["A+ Score", "Ticker"], ascending=[False, True]).copy()
-    score_cols = ["Ticker", "Price", "A+ Score", "A+ Rank Direction", "Squeeze Status", "Momentum", "A+ Entry", "A+ Stop", "A+ Target 1", "A+ Target 2", "A+ Target Basis", "1HR Signal", "2HR Trend", "4HR Signal", "Daily Trend", "🎯 SWING SIGNAL", "Squeeze Pts", "Momentum Pts", "Trend Pts", "Volume Pts", "Structure Pts"]
-    st.dataframe(score_df[score_cols], width="stretch", hide_index=True)
-    st.caption("90–100 A+ | 80–89 Strong | 70–79 Developing | Below 70 Watch. Scores are ranking aids, not win probabilities or trade guarantees.")
-
-    # Dedicated A+ levels panel so entry, stop, and targets are easy to find on a phone.
-    st.markdown("#### 🎯 A+ Trade Levels")
-    aplus_ticker = st.selectbox(
-        "Select ticker for A+ levels",
-        df["Ticker"].tolist(),
-        key="aplus_levels_ticker"
-    )
-    aplus_row = df.loc[df["Ticker"] == aplus_ticker].iloc[0]
-    level_cols = st.columns(4)
-    for col, title, field in [
-        (level_cols[0], "Entry", "A+ Entry"),
-        (level_cols[1], "Stop Loss", "A+ Stop"),
-        (level_cols[2], "Target 1", "A+ Target 1"),
-        (level_cols[3], "Target 2", "A+ Target 2"),
-    ]:
-        value = aplus_row[field]
-        col.metric(title, f"${float(value):.2f}" if pd.notna(value) else "—")
-    st.write(
-        f"**{aplus_row['A+ Rank Direction']}**  |  **Score:** {int(aplus_row['A+ Score'])}/100  |  "
-        f"**Squeeze:** {aplus_row['Squeeze Status']}  |  **Momentum:** {aplus_row['Momentum']}"
-    )
-    st.caption(
-        f"Level method: {aplus_row['A+ Target Basis']}. Levels are indicative technical estimates; "
-        "they are not guaranteed fills or a promise that price will reach either target. "
-        "No levels are shown when the score is below 70 or momentum has no direction."
-    )
+    st.divider()
+    if st.session_state.get("owner_authenticated", False):
+        st.subheader("⭐ A+ Squeeze Setup Scorecard — OWNER ONLY")
+        st.caption("Experimental 0–100 ranking calculated from 1HR bars: squeeze 25, momentum 25, trend 20, volume 15, structure 15. Other timeframes are shown for confirmation context.")
+        score_df = df.sort_values(["A+ Score", "Ticker"], ascending=[False, True]).copy()
+        score_cols = ["Ticker", "Price", "A+ Score", "A+ Rank Direction", "Squeeze Status", "Momentum", "1HR Signal", "2HR Trend", "4HR Signal", "Daily Trend", "🎯 SWING SIGNAL", "Squeeze Pts", "Momentum Pts", "Trend Pts", "Volume Pts", "Structure Pts"]
+        st.dataframe(score_df[score_cols], width="stretch", hide_index=True)
+        st.caption("90–100 A+ | 80–89 Strong | 70–79 Developing | Below 70 Watch. Scores are ranking aids, not win probabilities or trade guarantees.")
+    else:
+        st.subheader("🔒 Owner Scorecard")
+        st.caption("The A+ Squeeze Scorecard is hidden. Unlock Owner Controls above to view it.")
 
     st.subheader("🎯 Signal Summary")
     metrics = st.columns(6)
