@@ -28,8 +28,8 @@ st.set_page_config(
 )
 st.title("⛄🦈 Snowman Shark Finder — 4HR TEST")
 st.warning(
-    "TEST BUILD: 4HR signals and A+ Squeeze Scorecard are experimental. "
-    "This app is separate from the live screener. The locked Daily 8 is not changed."
+    "TEST BUILD: 4HR signals are experimental. This app is separate "
+    "from the live screener. Daily High/Low 8 scanner is not included."
 )
 st_autorefresh(interval=300000, key="auto_refresh")
 
@@ -62,6 +62,27 @@ def send_discord_alert(message):
         return False
     except Exception as exc:
         st.error(f"Discord connection error: {exc}")
+        return False
+
+
+def send_owner_portal_alert(message):
+    """Send experimental squeeze alerts to a separate private owner channel."""
+    try:
+        webhook_url = st.secrets.get("OWNER_PORTAL_WEBHOOK_URL", "")
+        if not webhook_url:
+            st.warning("OWNER_PORTAL_WEBHOOK_URL is missing from Streamlit Secrets.")
+            return False
+        payload = json.dumps({"content": message}).encode("utf-8")
+        request = urllib.request.Request(
+            webhook_url + "?wait=true",
+            data=payload,
+            headers={"Content-Type": "application/json", "User-Agent": "SnowmanOwnerPortal/TEST"},
+            method="POST"
+        )
+        with urllib.request.urlopen(request, timeout=15) as response:
+            return response.status in (200, 204)
+    except Exception as exc:
+        st.error(f"Owner Portal Discord error: {exc}")
         return False
 
 
@@ -360,50 +381,118 @@ def analyze_timeframe(data, label):
 
 
 # ============================================================
-# A+ SQUEEZE SCORECARD — independent section, separate from Daily 8
-# BB-inside-KC squeeze approximation; not a proprietary indicator.
+# TTM-STYLE SQUEEZE + A+ RANKING (EXPERIMENTAL)
+# Uses Bollinger Bands inside/outside Keltner Channels, momentum,
+# EMA alignment, relative volume and 20-bar price structure.
+# This is a screening score, not a validated probability of success.
 # ============================================================
-def squeeze_score(data, label):
-    empty = {f"{label} Squeeze Status": "INSUFFICIENT DATA",
-             f"{label} Squeeze Direction": "—", f"{label} A+ Score": 0,
-             f"{label} Momentum": "—", f"{label} Score Detail": "—"}
-    if data is None or len(data) < 35:
+
+def squeeze_scorecard(data):
+    empty = {
+        "A+ Score": 0,
+        "A+ Rank Direction": "⚪ NEUTRAL",
+        "Squeeze Status": "⚪ INSUFFICIENT DATA",
+        "Momentum": "⚪ NEUTRAL",
+        "Squeeze Pts": 0,
+        "Momentum Pts": 0,
+        "Trend Pts": 0,
+        "Volume Pts": 0,
+        "Structure Pts": 0,
+    }
+    if data is None or len(data) < 30:
         return empty
-    d = data.copy()
-    c = d["Close"].astype(float); h=d["High"].astype(float); l=d["Low"].astype(float); v=d["Volume"].astype(float)
-    mid = c.rolling(20).mean(); sd = c.rolling(20).std(ddof=0)
-    bb_up, bb_dn = mid + 2*sd, mid - 2*sd
-    tr = pd.concat([h-l, (h-c.shift()).abs(), (l-c.shift()).abs()], axis=1).max(axis=1)
-    atr = tr.rolling(20).mean(); kc_mid = c.ewm(span=20, adjust=False).mean()
-    kc_up, kc_dn = kc_mid + 1.5*atr, kc_mid - 1.5*atr
-    on = bool((bb_up.iloc[-1] < kc_up.iloc[-1]) and (bb_dn.iloc[-1] > kc_dn.iloc[-1]))
-    was_on = bool((bb_up.iloc[-2] < kc_up.iloc[-2]) and (bb_dn.iloc[-2] > kc_dn.iloc[-2]))
-    status = "🟡 BUILDING" if on else ("🚀 FIRED" if was_on else "⚪ OFF")
-    # Momentum uses close relative to the rolling range midpoint, smoothed over 20 bars.
-    highest=h.rolling(20).max(); lowest=l.rolling(20).min()
-    momentum = c - ((highest + lowest)/2 + mid)/2
-    mom = float(momentum.iloc[-1]); mom_prev=float(momentum.iloc[-2])
-    direction = "BULLISH" if mom >= 0 else "BEARISH"
-    momentum_up = mom > mom_prev
-    ema9=c.ewm(span=9,adjust=False).mean().iloc[-1]; ema21=c.ewm(span=21,adjust=False).mean().iloc[-1]
-    trend_ok = (ema9>ema21 and c.iloc[-1]>ema21) if direction=="BULLISH" else (ema9<ema21 and c.iloc[-1]<ema21)
-    avgvol=float(v.iloc[-21:-1].mean()); vol_ok=avgvol>0 and float(v.iloc[-1])>=avgvol*1.2
-    # Directional structure: price in upper/lower half of its recent 20-bar range.
-    rng_hi=float(highest.iloc[-1]); rng_lo=float(lowest.iloc[-1]); rng=max(rng_hi-rng_lo, 1e-9)
-    structure_ok=(float(c.iloc[-1])-rng_lo)/rng >= .65 if direction=="BULLISH" else (rng_hi-float(c.iloc[-1]))/rng >= .65
-    points = (25 if on or was_on else 8) + (25 if (mom>=0 if direction=="BULLISH" else mom<0) and momentum_up else 15) + (20 if trend_ok else 5) + (15 if vol_ok else 5) + (15 if structure_ok else 5)
-    points=min(100,int(points))
-    detail=f"Squeeze {25 if on or was_on else 8}/25 | Momentum {25 if momentum_up else 15}/25 | EMA {20 if trend_ok else 5}/20 | Volume {15 if vol_ok else 5}/15 | Structure {15 if structure_ok else 5}/15"
-    return {f"{label} Squeeze Status":status, f"{label} Squeeze Direction":direction,
-            f"{label} A+ Score":points, f"{label} Momentum":"Rising" if momentum_up else "Falling",
-            f"{label} Score Detail":detail}
 
+    frame = data.copy()
+    close = frame["Close"].astype(float)
+    high = frame["High"].astype(float)
+    low = frame["Low"].astype(float)
+    volume = frame["Volume"].astype(float)
 
-def score_grade(score):
-    if score >= 90: return "A+ SETUP"
-    if score >= 80: return "STRONG"
-    if score >= 70: return "DEVELOPING"
-    return "WATCH"
+    # Bollinger Bands (20, 2) and Keltner Channels (EMA20, 1.5 ATR).
+    basis = close.rolling(20).mean()
+    bb_std = close.rolling(20).std(ddof=0)
+    bb_upper = basis + 2.0 * bb_std
+    bb_lower = basis - 2.0 * bb_std
+    tr = pd.concat([
+        high - low,
+        (high - close.shift(1)).abs(),
+        (low - close.shift(1)).abs()
+    ], axis=1).max(axis=1)
+    atr20 = tr.rolling(20).mean()
+    kc_mid = close.ewm(span=20, adjust=False).mean()
+    kc_upper = kc_mid + 1.5 * atr20
+    kc_lower = kc_mid - 1.5 * atr20
+    squeeze_on = (bb_upper < kc_upper) & (bb_lower > kc_lower)
+
+    current_on = bool(squeeze_on.iloc[-1])
+    prior_on = bool(squeeze_on.iloc[-2]) if len(squeeze_on) > 1 else False
+    if current_on:
+        squeeze_status = "🟡 BUILDING"
+        squeeze_pts = 25
+    elif prior_on:
+        squeeze_status = "🟢 FIRED"
+        squeeze_pts = 25
+    else:
+        squeeze_status = "⚪ OFF"
+        squeeze_pts = 8
+
+    # Momentum proxy: 5-bar change in detrended price, compared with prior value.
+    momentum_line = close - close.rolling(20).mean()
+    mom_now = float(momentum_line.iloc[-1] - momentum_line.iloc[-5])
+    mom_prev = float(momentum_line.iloc[-2] - momentum_line.iloc[-6])
+    if mom_now > 0:
+        direction = "🟢 BULLISH"
+        momentum_pts = 25 if mom_now >= mom_prev else 18
+    elif mom_now < 0:
+        direction = "🔴 BEARISH"
+        momentum_pts = 25 if mom_now <= mom_prev else 18
+    else:
+        direction = "⚪ NEUTRAL"
+        momentum_pts = 0
+
+    ema9 = close.ewm(span=9, adjust=False).mean().iloc[-1]
+    ema21 = close.ewm(span=21, adjust=False).mean().iloc[-1]
+    price = float(close.iloc[-1])
+    bullish = "BULLISH" in direction
+    bearish = "BEARISH" in direction
+    trend_aligned = (bullish and ema9 > ema21 and price > ema21) or (bearish and ema9 < ema21 and price < ema21)
+    trend_pts = 20 if trend_aligned else (8 if ((ema9 > ema21 and bullish) or (ema9 < ema21 and bearish)) else 0)
+
+    avg_vol = float(volume.iloc[-21:-1].mean()) if len(volume) >= 21 else 0.0
+    vol_ratio = float(volume.iloc[-1] / avg_vol) if avg_vol > 0 else 0.0
+    volume_pts = 15 if vol_ratio >= 1.5 else (12 if vol_ratio >= 1.2 else (6 if vol_ratio >= 1.0 else 0))
+
+    prior_high = float(high.iloc[-21:-1].max())
+    prior_low = float(low.iloc[-21:-1].min())
+    if (bullish and price > prior_high) or (bearish and price < prior_low):
+        structure_pts = 15
+    elif (bullish and price > float(high.iloc[-21:-1].mean())) or (bearish and price < float(low.iloc[-21:-1].mean())):
+        structure_pts = 10
+    else:
+        structure_pts = 4
+
+    total = int(min(100, squeeze_pts + momentum_pts + trend_pts + volume_pts + structure_pts))
+    if total >= 90:
+        label = "⭐ A+ BULLISH" if bullish else ("⭐ A+ BEARISH" if bearish else "⚪ NEUTRAL")
+    elif total >= 80:
+        label = "🔵 STRONG BULLISH" if bullish else ("🔵 STRONG BEARISH" if bearish else "⚪ NEUTRAL")
+    elif total >= 70:
+        label = "🟡 DEVELOPING BULLISH" if bullish else ("🟡 DEVELOPING BEARISH" if bearish else "⚪ NEUTRAL")
+    else:
+        label = "⚪ WATCH / NO TRADE"
+
+    return {
+        "A+ Score": total,
+        "A+ Rank Direction": label,
+        "Squeeze Status": squeeze_status,
+        "Momentum": direction,
+        "Squeeze Pts": squeeze_pts,
+        "Momentum Pts": momentum_pts,
+        "Trend Pts": trend_pts,
+        "Volume Pts": volume_pts,
+        "Structure Pts": structure_pts,
+    }
+
 
 # ============================================================
 # FULL STOCK ANALYSIS
@@ -444,12 +533,11 @@ def analyze_stock(ticker):
     result = {
         "Ticker": ticker,
         "Price": round(price, 2),
+        **squeeze_scorecard(hourly),
         **one_hour,
         "2HR Trend": two_hour_state,
         "4HR Trend": four_hour_state,
         **four_hour_analysis,
-        **squeeze_score(hourly, "1HR"),
-        **squeeze_score(four_hour, "4HR"),
         "Daily Trend": daily_state,
         "🎯 SWING SIGNAL": swing
     }
@@ -460,7 +548,6 @@ def analyze_stock(ticker):
 # MAIN SCREENER
 # ============================================================
 
-view_mode = st.radio("Display layout", ["📱 Phone Compact", "🖥️ Computer Full"], horizontal=True, key="display_layout")
 st.write(f"**Stocks loaded:** {len(stocks)}")
 st.write(
     "Scanning 1HR signals, additive 4HR test signals, 2HR continuation "
@@ -490,26 +577,6 @@ with st.spinner("Scanning stocks across timeframes..."):
 
 if results:
     df = pd.DataFrame(results)
-
-    # A+ Scorecard is a separate scanner section; Daily 8 remains untouched/locked in production.
-    st.subheader("🏆 A+ Squeeze Scorecard — Independent Test")
-    st.caption("Experimental 100-point ranking: squeeze/compression 25, momentum 25, EMA alignment 20, volume 15, structure 15. This BB/Keltner calculation is an approximation, not a proprietary paid indicator or a probability of success.")
-    score_tf = st.selectbox("Scorecard timeframe", ["1HR", "4HR"], index=0, key="scorecard_tf")
-    score_col = f"{score_tf} A+ Score"
-    status_col = f"{score_tf} Squeeze Status"
-    direction_col = f"{score_tf} Squeeze Direction"
-    mom_col = f"{score_tf} Momentum"
-    score_view = df[["Ticker", "Price", score_col, direction_col, status_col, mom_col]].copy()
-    score_view["Grade"] = score_view[score_col].apply(score_grade)
-    score_view = score_view.sort_values(score_col, ascending=False)
-    score_view = score_view[score_view[score_col] >= 70]
-    if not score_view.empty:
-        st.dataframe(score_view.rename(columns={score_col:"Score", direction_col:"Direction", status_col:"Squeeze", mom_col:"Momentum"}), use_container_width=True, hide_index=True)
-        with st.expander("Score breakdown and methodology"):
-            for _, sr in df.sort_values(score_col, ascending=False).head(10).iterrows():
-                st.write(f"**{sr['Ticker']} — {int(sr[score_col])}/100:** {sr[f'{score_tf} Score Detail']}")
-    else:
-        st.info("No 70+ A+ candidates on this scan. Building squeezes and lower scores remain available in the full results.")
 
     def priority(row):
         swing = str(row["🎯 SWING SIGNAL"])
@@ -643,21 +710,85 @@ if results:
         return styles
 
     st.subheader("📊 Live Screener Results — 4HR Test")
-    if view_mode == "🖥️ Computer Full":
-        st.dataframe(df.style.apply(style_table, axis=None), use_container_width=True, hide_index=True)
+    display_mode = st.radio(
+        "Screen layout",
+        ["Full View (computer)", "Compact View (phone)"],
+        horizontal=True,
+        key="screen_layout_mode"
+    )
+
+    if display_mode == "Full View (computer)":
+        st.dataframe(
+            df.style.apply(style_table, axis=None),
+            width="stretch",
+            hide_index=True
+        )
     else:
-        chosen = st.selectbox("Ticker details", df["Ticker"].tolist(), key="compact_ticker")
-        compact = df.loc[df["Ticker"] == chosen].iloc[0]
-        st.metric("Last Price", f"${compact['Price']}")
-        st.dataframe(pd.DataFrame([
-            ["1HR", compact["1HR Signal"], compact["1HR Entry"], compact["1HR Stop"], compact["1HR Target 1"], compact["1HR Target 2"]],
-            ["2HR", compact["2HR Trend"], None, None, None, None],
-            ["4HR", compact["4HR Signal"], compact["4HR Entry"], compact["4HR Stop"], compact["4HR Target 1"], compact["4HR Target 2"]],
-            ["Daily", compact["Daily Trend"], None, None, None, None],
-            ["Swing", compact["🎯 SWING SIGNAL"], None, None, None, None],
-        ], columns=["Timeframe", "Signal", "Entry", "Stop", "Target 1", "Target 2"]), use_container_width=True, hide_index=True)
-        st.write(f"**1HR A+ Score:** {compact['1HR A+ Score']}/100 — {compact['1HR Squeeze Status']} — {compact['1HR Squeeze Direction']}")
-        st.write(f"**4HR A+ Score:** {compact['4HR A+ Score']}/100 — {compact['4HR Squeeze Status']} — {compact['4HR Squeeze Direction']}")
+        st.caption("Compact keeps the key signals visible. Select a ticker below to inspect every timeframe and its trade levels.")
+        compact_cols = ["Ticker", "Price", "1HR Signal", "4HR Signal", "A+ Score", "A+ Rank Direction", "Squeeze Status"]
+        st.dataframe(df[compact_cols], width="stretch", hide_index=True)
+        chosen_ticker = st.selectbox("Select stock for full signal details", df["Ticker"].tolist(), key="compact_ticker_details")
+        chosen = df.loc[df["Ticker"] == chosen_ticker].iloc[0]
+        st.markdown(f"### {chosen_ticker} — ${chosen['Price']}")
+        st.write(f"**1HR:** {chosen['1HR Signal']}  |  **2HR:** {chosen['2HR Trend']}")
+        st.write(f"**4HR:** {chosen['4HR Signal']}  |  **Daily:** {chosen['Daily Trend']}")
+        st.write(f"**Swing:** {chosen['🎯 SWING SIGNAL']}")
+        st.write(f"**A+ Score:** {chosen['A+ Score']}/100 — {chosen['A+ Rank Direction']}  |  **Squeeze:** {chosen['Squeeze Status']}  |  **Momentum:** {chosen['Momentum']}")
+        for prefix in ("1HR", "4HR"):
+            st.markdown(f"**{prefix} trade levels**")
+            level_cols = st.columns(4)
+            for col, label in zip(level_cols, ("Entry", "Stop", "Target 1", "Target 2")):
+                value = chosen[f"{prefix} {label}"]
+                col.metric(f"{prefix} {label}", f"${value:.2f}" if pd.notna(value) else "—")
+
+    st.subheader("⭐ A+ Squeeze Setup Scorecard")
+    st.caption("Experimental 0–100 ranking calculated from 1HR bars: squeeze 25, momentum 25, trend 20, volume 15, structure 15. Other timeframes are shown for confirmation context.")
+    score_df = df.sort_values(["A+ Score", "Ticker"], ascending=[False, True]).copy()
+    score_cols = ["Ticker", "Price", "A+ Score", "A+ Rank Direction", "Squeeze Status", "Momentum", "1HR Signal", "2HR Trend", "4HR Signal", "Daily Trend", "🎯 SWING SIGNAL", "Squeeze Pts", "Momentum Pts", "Trend Pts", "Volume Pts", "Structure Pts"]
+    st.dataframe(score_df[score_cols], width="stretch", hide_index=True)
+    st.caption("90–100 A+ | 80–89 Strong | 70–79 Developing | Below 70 Watch. Scores are ranking aids, not win probabilities or trade guarantees.")
+
+    # Separate private owner-only squeeze alert stream; never uses the VIP webhook.
+    st.subheader("🔒 Owner Portal — Squeeze Test Alerts")
+    if st.session_state.get("owner_authenticated", False):
+        enable_squeeze_alerts = st.checkbox(
+            "Enable A+ Squeeze test alerts to private #owner-portal",
+            value=False,
+            key="enable_owner_portal_squeeze_alerts"
+        )
+        st.caption("Requires OWNER_PORTAL_WEBHOOK_URL in this test app's Streamlit Secrets. Alerts are sent only on a new qualifying state.")
+        current_squeeze_states = {}
+        for _, row in df.iterrows():
+            status = str(row["Squeeze Status"])
+            score = int(row["A+ Score"])
+            direction = str(row["A+ Rank Direction"])
+            if score >= 80 and status in ("🟡 BUILDING", "🟢 FIRED"):
+                event = "BUILDING" if "BUILDING" in status else "FIRED"
+                current_squeeze_states[row["Ticker"]] = f"{direction}|{event}|{score // 10}"
+        if "previous_owner_squeeze_states" not in st.session_state:
+            st.session_state["previous_owner_squeeze_states"] = current_squeeze_states.copy()
+        elif enable_squeeze_alerts:
+            previous_states = st.session_state["previous_owner_squeeze_states"]
+            for ticker, state in current_squeeze_states.items():
+                if previous_states.get(ticker) != state:
+                    row = df.loc[df["Ticker"] == ticker].iloc[0]
+                    event = "SQUEEZE BUILDING" if "BUILDING" in state else "A+ SQUEEZE FIRED"
+                    message = (
+                        "🔐 **SNOWMAN OWNER PORTAL — TEST ALERT**\n"
+                        f"**{event}**\n**TICKER:** {ticker}\n"
+                        f"**PRICE:** ${row['Price']}\n**SCORE:** {row['A+ Score']}/100 — {row['A+ Rank Direction']}\n"
+                        f"**SQUEEZE:** {row['Squeeze Status']}\n**MOMENTUM:** {row['Momentum']}\n"
+                        f"**1HR:** {row['1HR Signal']}\n**2HR:** {row['2HR Trend']}\n"
+                        f"**4HR:** {row['4HR Signal']}\n**DAILY:** {row['Daily Trend']}\n"
+                        f"**1HR ENTRY/STOP/T1/T2:** {row['1HR Entry']} / {row['1HR Stop']} / {row['1HR Target 1']} / {row['1HR Target 2']}\n"
+                        "Experimental screening alert — confirm price action before trading."
+                    )
+                    send_owner_portal_alert(message)
+            st.session_state["previous_owner_squeeze_states"] = current_squeeze_states.copy()
+        else:
+            st.session_state["previous_owner_squeeze_states"] = current_squeeze_states.copy()
+    else:
+        st.caption("Private squeeze alert controls are hidden until Owner Controls are unlocked.")
 
     st.subheader("🎯 Signal Summary")
     metrics = st.columns(6)
