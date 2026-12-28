@@ -744,6 +744,57 @@ if results:
             st.write(f"**Daily:** {chosen['Daily Trend']}")
             st.write(f"**Swing:** {chosen['🎯 SWING SIGNAL']}")
 
+    # --------------------------------------------------------
+    # SELECTABLE PRICE LINE CHART
+    # Available in both full and compact layouts.
+    # --------------------------------------------------------
+    st.divider()
+    st.subheader("📈 Selected Stock Price Chart")
+    chart_cols = st.columns(2)
+    with chart_cols[0]:
+        chart_ticker = st.selectbox(
+            "Choose stock", df["Ticker"].tolist(), key="price_chart_ticker"
+        )
+    with chart_cols[1]:
+        chart_timeframe = st.selectbox(
+            "Choose chart timeframe",
+            ["1HR", "2HR", "4HR", "Daily"],
+            key="price_chart_timeframe"
+        )
+
+    chart_data = None
+    if chart_timeframe == "1HR":
+        chart_data = get_data(chart_ticker, "1h", "3mo")
+    elif chart_timeframe == "2HR":
+        chart_hourly = get_data(chart_ticker, "1h", "3mo")
+        if chart_hourly is not None and not chart_hourly.empty:
+            chart_data = chart_hourly.resample(
+                "2h", label="left", closed="left"
+            ).agg({
+                "Open": "first", "High": "max", "Low": "min",
+                "Close": "last", "Volume": "sum"
+            }).dropna(subset=["Close"])
+    elif chart_timeframe == "4HR":
+        chart_hourly = get_data(chart_ticker, "1h", "3mo")
+        chart_data = build_four_hour_bars(chart_hourly)
+    else:
+        chart_data = get_data(chart_ticker, "1d", "6mo")
+
+    if chart_data is not None and not chart_data.empty:
+        chart_line = chart_data[["Close"]].copy()
+        chart_line["Close"] = pd.to_numeric(chart_line["Close"], errors="coerce")
+        chart_line = chart_line.dropna()
+        if not chart_line.empty:
+            st.caption(
+                f"{chart_ticker} · {chart_timeframe} · Closing price. "
+                "This is a line chart, not a candlestick chart."
+            )
+            st.line_chart(chart_line, y="Close", x_label="Date / Time", y_label="Price ($)", width="stretch")
+        else:
+            st.warning("No valid closing prices are available for this chart.")
+    else:
+        st.warning(f"Chart data is not currently available for {chart_ticker} ({chart_timeframe}).")
+
     st.divider()
     if st.session_state.get("owner_authenticated", False):
         st.subheader("⭐ A+ Squeeze Setup Scorecard — OWNER ONLY")
