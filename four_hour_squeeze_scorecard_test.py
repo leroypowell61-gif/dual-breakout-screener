@@ -12,8 +12,6 @@ from zoneinfo import ZoneInfo
 import yfinance as yf
 import pandas as pd
 import numpy as np
-import plotly.graph_objects as go
-from plotly.subplots import make_subplots
 from streamlit_autorefresh import st_autorefresh
 
 
@@ -361,6 +359,7 @@ def analyze_timeframe(data, label):
     }
 
 
+# A+ direction colors: bullish = green/blue; bearish = red/orange; neutral = gray.
 # ============================================================
 # TTM-STYLE SQUEEZE + A+ RANKING (EXPERIMENTAL)
 # Uses Bollinger Bands inside/outside Keltner Channels, momentum,
@@ -454,11 +453,11 @@ def squeeze_scorecard(data):
 
     total = int(min(100, squeeze_pts + momentum_pts + trend_pts + volume_pts + structure_pts))
     if total >= 90:
-        label = "⭐ A+ BULLISH" if bullish else ("⭐ A+ BEARISH" if bearish else "⚪ NEUTRAL")
+        label = "🟢 A+ BULLISH" if bullish else ("🔴 A+ BEARISH" if bearish else "⚪ NEUTRAL")
     elif total >= 80:
-        label = "🔵 STRONG BULLISH" if bullish else ("🔵 STRONG BEARISH" if bearish else "⚪ NEUTRAL")
+        label = "🟢 STRONG BULLISH" if bullish else ("🔴 STRONG BEARISH" if bearish else "⚪ NEUTRAL")
     elif total >= 70:
-        label = "🟡 DEVELOPING BULLISH" if bullish else ("🟡 DEVELOPING BEARISH" if bearish else "⚪ NEUTRAL")
+        label = "🔵 DEVELOPING BULLISH" if bullish else ("🟠 DEVELOPING BEARISH" if bearish else "⚪ NEUTRAL")
     else:
         label = "⚪ WATCH / NO TRADE"
 
@@ -745,115 +744,73 @@ if results:
             st.write(f"**Daily:** {chosen['Daily Trend']}")
             st.write(f"**Swing:** {chosen['🎯 SWING SIGNAL']}")
 
-    # --------------------------------------------------------
-    # INTERACTIVE LINE CHART VIEWER
-    # Restored below the screener table; independent of table mode.
-    # --------------------------------------------------------
-    st.divider()
-    st.subheader("📈 Stock Chart Viewer")
-    chart_col1, chart_col2 = st.columns(2)
-    with chart_col1:
-        chart_ticker = st.selectbox(
-            "Choose stock",
-            options=stocks,
-            index=0 if stocks else None,
-            key="chart_ticker_select"
-        )
-    with chart_col2:
-        chart_timeframe = st.selectbox(
-            "Choose chart timeframe",
-            ["1HR", "2HR", "4HR", "Daily"],
-            key="chart_timeframe_select"
-        )
-
-    if chart_ticker:
-        with st.spinner(f"Loading {chart_ticker} {chart_timeframe} chart..."):
-            if chart_timeframe == "1HR":
-                chart_data = get_data(chart_ticker, "1h", "3mo")
-            elif chart_timeframe == "2HR":
-                hourly = get_data(chart_ticker, "1h", "3mo")
-                if hourly is not None and not hourly.empty:
-                    chart_data = hourly.resample(
-                        "2h", label="left", closed="left"
-                    ).agg({
-                        "Open": "first", "High": "max", "Low": "min",
-                        "Close": "last", "Volume": "sum"
-                    }).dropna(subset=["Close"])
-                    if len(chart_data) > 25:
-                        chart_data = chart_data.iloc[:-1]
-                else:
-                    chart_data = None
-            elif chart_timeframe == "4HR":
-                hourly = get_data(chart_ticker, "1h", "3mo")
-                chart_data = build_four_hour_bars(hourly)
-            else:
-                chart_data = get_data(chart_ticker, "1d", "6mo")
-
-        if chart_data is not None and not chart_data.empty:
-            chart_data = chart_data.tail(120).copy()
-            fig = make_subplots(
-                rows=2, cols=1, shared_xaxes=True,
-                vertical_spacing=0.035, row_heights=[0.75, 0.25]
-            )
-            fig.add_trace(
-                go.Scatter(
-                    x=chart_data.index,
-                    y=chart_data["Close"],
-                    mode="lines",
-                    name=f"{chart_ticker} Close",
-                    line=dict(width=2, color="#38bdf8"),
-                    connectgaps=False
-                ),
-                row=1, col=1
-            )
-            volume_colors = [
-                "#16a34a" if c >= o else "#dc2626"
-                for o, c in zip(chart_data["Open"], chart_data["Close"])
-            ]
-            fig.add_trace(
-                go.Bar(
-                    x=chart_data.index,
-                    y=chart_data["Volume"],
-                    marker_color=volume_colors,
-                    name="Volume",
-                    opacity=0.7
-                ),
-                row=2, col=1
-            )
-            fig.update_layout(
-                title=f"{chart_ticker} — {chart_timeframe}",
-                height=620,
-                template="plotly_dark",
-                xaxis_rangeslider_visible=False,
-                margin=dict(l=10, r=10, t=55, b=10),
-                legend=dict(orientation="h", y=1.02, x=1, xanchor="right"),
-                hovermode="x unified"
-            )
-            fig.update_yaxes(title_text="Price", row=1, col=1)
-            fig.update_yaxes(title_text="Volume", row=2, col=1)
-            fig.update_xaxes(showgrid=True, row=1, col=1)
-            fig.update_xaxes(showgrid=True, row=2, col=1)
-            st.plotly_chart(
-                fig,
-                use_container_width=True,
-                config={"scrollZoom": True, "displaylogo": False}
-            )
-            st.metric(
-                "Latest chart close",
-                f"${float(chart_data['Close'].iloc[-1]):,.2f}"
-            )
-        else:
-            st.warning(
-                f"No {chart_timeframe} chart data returned for {chart_ticker}."
-            )
-
     st.divider()
     if st.session_state.get("owner_authenticated", False):
         st.subheader("⭐ A+ Squeeze Setup Scorecard — OWNER ONLY")
         st.caption("Experimental 0–100 ranking calculated from 1HR bars: squeeze 25, momentum 25, trend 20, volume 15, structure 15. Other timeframes are shown for confirmation context.")
         score_df = df.sort_values(["A+ Score", "Ticker"], ascending=[False, True]).copy()
         score_cols = ["Ticker", "Price", "A+ Score", "A+ Rank Direction", "Squeeze Status", "Momentum", "1HR Signal", "2HR Trend", "4HR Signal", "Daily Trend", "🎯 SWING SIGNAL", "Squeeze Pts", "Momentum Pts", "Trend Pts", "Volume Pts", "Structure Pts"]
-        st.dataframe(score_df[score_cols], width="stretch", hide_index=True)
+
+        def style_scorecard(dataframe):
+            styles = pd.DataFrame("", index=dataframe.index, columns=dataframe.columns)
+            for idx, row in dataframe.iterrows():
+                rank = str(row["A+ Rank Direction"])
+                if "A+ BEARISH" in rank or "STRONG BEARISH" in rank:
+                    styles.loc[idx, "A+ Rank Direction"] = (
+                        "background-color: #dc3545; color: white; font-weight: bold"
+                    )
+                elif "DEVELOPING BEARISH" in rank:
+                    styles.loc[idx, "A+ Rank Direction"] = (
+                        "background-color: #fd7e14; color: black; font-weight: bold"
+                    )
+                elif "A+ BULLISH" in rank or "STRONG BULLISH" in rank:
+                    styles.loc[idx, "A+ Rank Direction"] = (
+                        "background-color: #198754; color: white; font-weight: bold"
+                    )
+                elif "DEVELOPING BULLISH" in rank:
+                    styles.loc[idx, "A+ Rank Direction"] = (
+                        "background-color: #0d6efd; color: white; font-weight: bold"
+                    )
+                else:
+                    styles.loc[idx, "A+ Rank Direction"] = (
+                        "background-color: #e9ecef; color: #212529"
+                    )
+
+                momentum = str(row["Momentum"])
+                if "BEARISH" in momentum:
+                    styles.loc[idx, "Momentum"] = (
+                        "background-color: #dc3545; color: white; font-weight: bold"
+                    )
+                elif "BULLISH" in momentum:
+                    styles.loc[idx, "Momentum"] = (
+                        "background-color: #198754; color: white; font-weight: bold"
+                    )
+
+                for col in ("1HR Signal", "4HR Signal"):
+                    signal = str(row[col])
+                    if "BEARISH BREAKDOWN" in signal:
+                        styles.loc[idx, col] = "background-color: #dc3545; color: white; font-weight: bold"
+                    elif "BEARISH TREND" in signal:
+                        styles.loc[idx, col] = "background-color: #fd7e14; color: black; font-weight: bold"
+                    elif "BULLISH BREAKOUT" in signal:
+                        styles.loc[idx, col] = "background-color: #198754; color: white; font-weight: bold"
+                    elif "BULLISH TREND" in signal:
+                        styles.loc[idx, col] = "background-color: #0d6efd; color: white; font-weight: bold"
+
+                for col in ("2HR Trend", "Daily Trend"):
+                    trend = str(row[col])
+                    if "BEARISH" in trend:
+                        styles.loc[idx, col] = "background-color: #fd7e14; color: black; font-weight: bold"
+                    elif "BULLISH" in trend:
+                        styles.loc[idx, col] = "background-color: #0d6efd; color: white; font-weight: bold"
+
+            return styles
+
+        st.dataframe(
+            score_df[score_cols].style.apply(style_scorecard, axis=None),
+            width="stretch",
+            hide_index=True
+        )
         st.caption("90–100 A+ | 80–89 Strong | 70–79 Developing | Below 70 Watch. Scores are ranking aids, not win probabilities or trade guarantees.")
     else:
         st.subheader("🔒 Owner Scorecard")
